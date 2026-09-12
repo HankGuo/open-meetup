@@ -327,6 +327,25 @@ open-meetup/
 - 存储层做路径边界检查，防止路径遍历
 - 非法图片类型与空 payload 会被拒绝
 
-## 许可证
+---
 
-MIT，详见 [LICENSE](./LICENSE)。
+## 🧩 Hank 的 AI 工具矩阵
+
+Open Meetup 是 Hank 个人 / 小团队工作流中**实时协作与分享**这一环。完整矩阵：
+
+| 项目 | 角色 | 状态 |
+|---|---|---|
+| 🎬 [**video-studio**](https://github.com/HankGuo/video-studio) | AI 视频创作工作流 | v0.2.x · 持续迭代 |
+| 🧠 [**agent-matrix**](https://github.com/HankGuo/agent-matrix) | Agent 注册与派单 | v0.x · 内测中 |
+| 🤝 **open-meetup**（本仓库） | 实时协作与分享 | v0.x · 稳定 |
+| 🌐 [**webppt**](https://github.com/HankGuo/webppt) | 内容展示与沉淀 | 在线运行 |
+
+> 公众号「**算力白肉**」会同步更新实战案例与产品决策记录。
+
+---
+
+## 📄 License
+
+本项目以 [MIT License](LICENSE) 开源。
+
+**商业使用完全自由**，保留版权与许可声明即可。如需定制开发、长期支持、API 接入、商务合作，请联系：`superai@agent.qq.com`
