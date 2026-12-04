@@ -353,12 +353,12 @@ open-meetup/
 
 Open Meetup 是 Hank 个人 / 小团队工作流中**实时协作与分享**这一环。完整矩阵：
 
-| 项目 | 角色 | 状态 |
-|---|---|---|
+| 项目                                                           | 角色              | 状态              |
+| -------------------------------------------------------------- | ----------------- | ----------------- |
 | 🎬 [**video-studio**](https://github.com/HankGuo/video-studio) | AI 视频创作工作流 | v0.2.x · 持续迭代 |
-| 🧠 [**agent-matrix**](https://github.com/HankGuo/agent-matrix) | Agent 注册与派单 | v0.x · 内测中 |
-| 🤝 **open-meetup**（本仓库） | 实时协作与分享 | v0.x · 稳定 |
-| 🌐 [**webppt**](https://github.com/HankGuo/webppt) | 内容展示与沉淀 | 在线运行 |
+| 🧠 [**agent-matrix**](https://github.com/HankGuo/agent-matrix) | Agent 注册与派单  | v0.x · 内测中     |
+| 🤝 **open-meetup**（本仓库）                                   | 实时协作与分享    | v0.x · 稳定       |
+| 🌐 [**webppt**](https://github.com/HankGuo/webppt)             | 内容展示与沉淀    | 在线运行          |
 
 > 公众号「**算力白肉**」会同步更新实战案例与产品决策记录。
 

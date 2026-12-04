@@ -5,17 +5,35 @@ on:
     branches: [main]
   pull_request:
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
       - name: Install workspace dependencies
-        run: npm run install:all
+        # `npm ci` installs strictly from the committed lockfile. The previous
+        # `npm install` could resolve newer transitive versions than the ones
+        # the tests were written against.
+        run: npm ci
+
       - name: Build & run server/client tests
         run: npm test
+
       - name: Lint
         run: npm run lint
+
+      - name: Format check
+        # The repository already carried a `format` script, but nothing in CI
+        # enforced it, so formatting drifted without failing any build.
+        run: npm run format
