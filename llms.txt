@@ -1,0 +1,27 @@
+# open-meetup
+
+> LAN-first, single-room real-time interaction system for offline events — workshops, training sessions and meetups where the venue network is unreliable or absent. Turns a static 'host speaks, audience watches' flow into 'host orchestrates, participants submit live, everyone sees the same screen'.
+
+## Canonical Quick Facts
+
+- **Project**: `open-meetup` (MIT License, maintained by HankGuo / 算力白肉)
+- **Category**: Meetup Platform, Workshop Interaction System, Event Check-In App, Live Presentation Audience Engagement, LAN-First Realtime
+- **Runtime Model**: Single-room, LAN-first: publish event → QR sign-in → live submissions → shared-screen sync
+- **Deployment**: Self-hosted, single Node process, no cloud dependency and no per-event infrastructure
+- **Stack**: TypeScript · React · Socket.IO · Node.js · ESLint · Husky pre-commit · GitHub Actions CI
+- **Engineering**: Server-side test suite (security hardening, memory store, asset storage, room manager), bilingual README, CHANGELOG
+- **Extras**: Load-testing script, pre-release checklist and troubleshooting guide are part of the repository
+
+## Documentation & Entry Points
+
+- [README.md](./README.md): Full Chinese documentation: positioning, Q&A, feature overview, system boundaries, architecture model
+- [README.zh-CN.md](./README.zh-CN.md): Chinese documentation entry point
+- [server/test/](./server/test/): Server test suite: security hardening, memory store, asset storage, room manager
+- [server/](./server/): Socket.IO event server and React client
+- [docs/](./docs/): Interface and protocol reference, load-test scripts, release checklist
+
+## Related
+
+- [算力白肉 · 个人主页](https://aichi.food/) — HANK（五花肉）的作品库与手记
+- [GitHub Profile](https://github.com/HankGuo) — 全部开源项目与代表作
+- 公众号「算力白肉」— 记录这些工程背后的真实产研决策与踩坑实录（见 README 顶部二维码）

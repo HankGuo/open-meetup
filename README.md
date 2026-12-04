@@ -4,6 +4,26 @@ Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 *
 
 它把“主持人讲 + 参与者看”的静态流程，升级为“主持人编排 + 参与者实时提交 + 全员同步展示”的互动流程，同时保持部署简单、可控、低运维成本。
 
+### English Summary
+
+**Open Meetup** is a **LAN-first, single-room real-time interaction system for offline events** — workshops,
+training sessions and meetups where the venue network is unreliable or absent.
+
+- **Publish → check-in → interact** — event publishing, QR sign-in, live submissions and shared-screen sync
+- **LAN-first by design** — runs entirely on the local network, so it keeps working with no internet
+- **Host-controlled flow** — the host drives the pacing; participants submit from their own phones
+- **Operationally cheap** — single Node process, no cloud dependency, no per-event infra
+- **Stack** — TypeScript · React · Socket.IO · Node.js · ESLint · Husky · CI
+
+> Keywords: `meetup platform` · `workshop interaction system` · `event check-in app` · `live presentation audience engagement`
+> `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool`
+
+<p align="center">
+  <img src="./assets/wechat_qr.jpg" alt="公众号「算力白肉」二维码" width="150"/>
+  <br/>
+  <sub>📮 <b>公众号「算力白肉」</b> —— 记录这些工程背后的真实产研决策与踩坑实录 · 微信扫一扫关注</sub>
+</p>
+
 ## 目录
 
 - [核心定位](#核心定位)
