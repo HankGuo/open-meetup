@@ -28,6 +28,9 @@ jobs:
         run: npm ci
 
       - name: Build & run server/client tests
+        # `npm test` builds the workspaces, then runs the server suite
+        # (domain layer plus the HTTP and Socket.IO layers) and the client
+        # suite.
         run: npm test
 
       - name: Lint
