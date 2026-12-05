@@ -18,12 +18,6 @@ training sessions and meetups where the venue network is unreliable or absent.
 > Keywords: `meetup platform` · `workshop interaction system` · `event check-in app` · `live presentation audience engagement`
 > `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool`
 
-<p align="center">
-  <img src="./assets/wechat_qr.jpg" alt="公众号「算力白肉」二维码" width="150"/>
-  <br/>
-  <sub>📮 <b>公众号「算力白肉」</b> —— 记录这些工程背后的真实产研决策与踩坑实录 · 微信扫一扫关注</sub>
-</p>
-
 ## 目录
 
 - [核心定位](#核心定位)
@@ -369,3 +363,14 @@ Open Meetup 是 Hank 个人 / 小团队工作流中**实时协作与分享**这�
 本项目以 [MIT License](LICENSE) 开源。
 
 **商业使用完全自由**，保留版权与许可声明即可。如需定制开发、长期支持、API 接入、商务合作，请联系：`superai@agent.qq.com`
+
+<details>
+<summary><sub>微信公众号 · 扫码关注「算力白肉」</sub></summary>
+
+<p align="center">
+  <img src="./assets/wechat_qr.jpg" alt="公众号「算力白肉」二维码" width="150"/>
+  <br/>
+  <sub>真实产研实录 · 不写 AI 味文章 —— 这些工程背后的取舍、踩坑与实测数据</sub>
+</p>
+
+</details>
