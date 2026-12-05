@@ -16,7 +16,8 @@ training sessions and meetups where the venue network is unreliable or absent.
 - **Stack** — TypeScript · React · Socket.IO · Node.js · ESLint · Husky · CI
 
 > Keywords: `meetup platform` · `workshop interaction system` · `event check-in app` · `live presentation audience engagement`
-> `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool`
+> `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool` ·
+> `live audience polling` · `event QR check-in` · `offline workshop app`
 
 ## 目录
 
