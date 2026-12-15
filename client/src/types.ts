@@ -1,3 +1,4 @@
+import type { LabBadge } from '../../server/src/labProtocol';
 export type UserRole = 'host' | 'participant';
 export type MeetingPhase = 'setup' | 'live';
 
@@ -73,6 +74,7 @@ export interface MeetingContextType extends RoomState {
   myRole: UserRole;
   myTicket: string;
   openCheckInRound: number | null;
+  lab: LabBadge | null;
   peer: PeerView | null;
   answeredPeer: string | null;
   recordPeerAnswer: (ballot: string) => void;

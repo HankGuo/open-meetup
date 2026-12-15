@@ -1,3 +1,4 @@
+import { TrialLab } from '../components/TrialLab';
 import { ParticipantPeer } from '../components/PeerInstruction';
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
@@ -119,11 +120,14 @@ export function ParticipantPage() {
         <MeetingStage
           topActions={liveTopActions}
           beforeContent={
-            !showTicketReminder && peer ? (
-              <ParticipantPeer key={peer.id + ':' + peer.stage} view={peer} />
-            ) : !showTicketReminder && typeof openCheckInRound === 'number' ? (
-              <ParticipantCheckIn key={openCheckInRound} round={openCheckInRound} />
-            ) : null
+            <>
+              {!showTicketReminder && <TrialLab />}
+              {!showTicketReminder && peer ? (
+                <ParticipantPeer key={peer.id + ':' + peer.stage} view={peer} />
+              ) : !showTicketReminder && typeof openCheckInRound === 'number' ? (
+                <ParticipantCheckIn key={openCheckInRound} round={openCheckInRound} />
+              ) : null}
+            </>
           }
         />
       )}

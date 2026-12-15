@@ -1,5 +1,7 @@
 # Open Meetup
 
+**[验收工坊：用 4 个浏览器让 3 份作品互测、改版、再验](./docs/trial-lab.md)** · 不投人气票。把一个真实任务交给邻桌，发现哪里卡住，修改后请同一个人重试。主持台看覆盖缺口，作者带走自己的改进单。
+
 **[同题再投：4 个浏览器试一场](./docs/peer-instruction.md)** · 主持人出题，大家先独立选择，再讨论、复投。比较两轮选择占比，不追踪个人改票。
 
 Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 **LAN-first 单房间实时互动系统**。
@@ -12,6 +14,7 @@ Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 *
 training sessions and meetups where the venue network is unreliable or absent.
 
 - **Share → join → interact** — LAN address, nickname or ticket, live submissions and shared-screen sync
+- **Field Lab** — distribute hands-on usability missions without self-review, rescue unanswered offline tasks, and retest changes with the original tester. [Live walkthrough](./docs/trial-lab.md).
 - **Peer instruction** — freeze a question across two ballots, lock votes for discussion, then compare group distributions. [Try the four-session walkthrough](./docs/peer-instruction.md).
 - **Live check-in** — an optional three-button prompt with anonymous totals that tell a facilitator whether to pause
 - **Workshop outcomes** — hosts can save aggregate counters as CSV before closing the room

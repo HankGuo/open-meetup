@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react';
+import type { LabBadge } from '../../../server/src/labProtocol';
 import { emitWithAck, initSocket } from '../socket';
 import {
   MeetingContextType,
@@ -51,6 +52,7 @@ interface RoomSyncData {
   answeredCheckInRound: number | null;
   answeredPeer: string | null;
   openCheckInRound: number | null;
+  lab: LabBadge | null;
   peer: PeerView | null;
   pageContents?: Array<[string, { type: 'canvas' | 'image' | 'url' | 'html' | 'markdown'; content: string }]>;
 }
@@ -62,6 +64,7 @@ interface LeaveRoomData {
 
 interface StateSyncEvent {
   openCheckInRound: number | null;
+  lab: LabBadge | null;
   peer: PeerView | null;
   participants: User[];
   phase: MeetingPhase;
@@ -87,6 +90,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const [myUserId, setMyUserId] = useState('');
   const [myRole, setMyRole] = useState<UserRole>('participant');
   const [myTicket, setMyTicket] = useState('');
+  const [lab, setLab] = useState<LabBadge | null>(null);
   const [peer, setPeer] = useState<PeerView | null>(null);
   const [answeredPeer, setAnsweredPeer] = useState<string | null>(null);
   const [openCheckInRound, setOpenCheckInRound] = useState<number | null>(null);
@@ -109,6 +113,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const resetRoomState = useCallback(() => {
     setTitle('');
     setOpenCheckInRound(null);
+    setLab(null);
     setPeer(null);
     setAnsweredPeer(null);
     setAnsweredCheckInRound(null);
@@ -137,6 +142,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     (data: RoomSyncData) => {
       setTitle(data.title);
       setOpenCheckInRound(data.openCheckInRound);
+      setLab(data.lab);
       setPeer(data.peer);
       setAnsweredCheckInRound(data.answeredCheckInRound);
       setAnsweredPeer(data.answeredPeer);
@@ -535,6 +541,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
 
     const onStateSync = (data: StateSyncEvent) => {
       setOpenCheckInRound(data.openCheckInRound);
+      setLab(data.lab);
       setPeer(data.peer);
       setParticipants(data.participants);
       setHostId(data.hostId);
@@ -636,6 +643,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     openCheckInRound,
     answeredCheckInRound,
     peer,
+    lab,
     answeredPeer,
     recordPeerAnswer: setAnsweredPeer,
     recordCheckInAnswer: setAnsweredCheckInRound,

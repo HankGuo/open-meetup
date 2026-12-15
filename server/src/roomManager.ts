@@ -1,3 +1,5 @@
+import { forgetLabMember, hostAction, labActive, openLab, participantAction, project } from './lab';
+import type { LabBadge, LabView } from './labProtocol';
 import { advancePeer, currentPeer, peerView, totals, PeerAction, PeerView } from './peer';
 import { randomUUID } from 'crypto';
 import { getOpenCheckIn, isCheckInChoice, MAX_CHECK_IN_ROUNDS } from './checkIn';
@@ -65,6 +67,7 @@ type RoomOperationResult = SocketResult<{
   hostId: string;
   openCheckInRound: number | null;
   peer: PeerView | null;
+  lab: LabBadge | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -335,6 +338,7 @@ export class RoomManager {
     const now = Date.now();
     const removedUploadUrls = collectManagedUploadUrlsFromParticipantWorks(participant.works, room.id);
 
+    forgetLabMember(room.lab, participant.userId);
     room.participants.delete(participant.userId);
     room.updatedAt = now;
 
@@ -386,6 +390,7 @@ export class RoomManager {
     const removedUploadUrls = collectManagedUploadUrlsFromParticipantWorks(target.works, auth.room.id);
     const targetSocketId = target.socketId;
 
+    forgetLabMember(auth.room.lab, targetUserId);
     auth.room.participants.delete(targetUserId);
     auth.room.updatedAt = now;
     if (targetSocketId) {
@@ -492,6 +497,7 @@ export class RoomManager {
       return this.fail('房间未处于活动状态', 'ROOM_NOT_ACTIVE');
     }
 
+    if (labActive(auth.room.lab)) return this.fail('请先结束验收工坊，避免丢失互测进度。', 'BAD_REQUEST');
     auth.room.phase = 'setup';
     const round = getOpenCheckIn(auth.room);
     if (round) round.open = false;
@@ -840,12 +846,44 @@ export class RoomManager {
     };
   }
 
+  labRequest(identity: SocketIdentity, action: string, payload: unknown): SocketResult<LabView | null> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    const { room, participant } = auth;
+    const isHost = participant.role === 'host';
+    if (room.phase !== 'live') return this.fail('请进入播放阶段', 'BAD_REQUEST');
+    const data = (payload && typeof payload === 'object' ? payload : {}) as Record<string, unknown>;
+    const online = new Set([...room.participants.values()].filter((p) => p.online).map((p) => p.userId));
+    if (action !== 'view') {
+      const hostCommand = ['open', 'dispatch', 'rescue', 'reveal', 'close'].includes(action);
+      if (isHost !== hostCommand) return this.fail('无此权限', 'NOT_AUTHORIZED');
+      if (action === 'open') {
+        if (currentPeer(room.peerRounds) || getOpenCheckIn(room))
+          return this.fail('请先结束投票或进度检查', 'BAD_REQUEST');
+        const lab = openLab(room.lab, data);
+        if (!lab) return this.fail('请确认目标、轮次及上一轮导出。', 'BAD_REQUEST');
+        room.lab = lab;
+      } else {
+        if (!room.lab || data.round !== room.lab.round || data.stage !== room.lab.stage)
+          return this.fail('阶段或任务已更新，请按最新面板操作。', 'BAD_REQUEST');
+        const error = isHost
+          ? hostAction(room.lab, action, online)
+          : participantAction(room.lab, participant.userId, action, data);
+        if (error) return this.fail(error, 'BAD_REQUEST');
+      }
+      room.updatedAt = Date.now();
+      this.store.saveRoom(room);
+    }
+    return { success: true, data: room.lab ? project(room.lab, participant.userId, isHost, online) : null };
+  }
+
   hostPeer(identity: SocketIdentity, action: PeerAction, payload: unknown): SocketResult<{ done: true }> {
     const auth = this.authorize(identity);
     if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
     if (auth.participant.role !== 'host') return this.fail('仅主持人可控制同题再投', 'NOT_AUTHORIZED');
     if (auth.room.phase !== 'live' || getOpenCheckIn(auth.room))
       return this.fail('请先开始播放并结束进度检查', 'BAD_REQUEST');
+    if (labActive(auth.room.lab)) return this.fail('请先结束验收工坊', 'BAD_REQUEST');
     const error = advancePeer(auth.room.peerRounds, action, payload);
     if (error) return this.fail(error, 'BAD_REQUEST');
     this.store.saveRoom(auth.room);
@@ -908,6 +946,7 @@ export class RoomManager {
 
     const active = getOpenCheckIn(auth.room);
     if (action === 'open') {
+      if (labActive(auth.room.lab)) return this.fail('请先结束验收工坊', 'BAD_REQUEST');
       if (currentPeer(auth.room.peerRounds)) return this.fail('请先结束同题再投', 'BAD_REQUEST');
       if (auth.room.phase !== 'live') return this.fail('仅播放阶段可发起进度检查', 'BAD_REQUEST');
       if (!active) {
@@ -1029,6 +1068,7 @@ export class RoomManager {
       for (const uploadUrl of collectManagedUploadUrlsFromParticipantWorks(participant.works, room.id)) {
         removedUploadUrls.add(uploadUrl);
       }
+      forgetLabMember(room.lab, participant.userId);
       room.participants.delete(participant.userId);
     }
 
@@ -1058,6 +1098,7 @@ export class RoomManager {
     hostId: string;
     openCheckInRound: number | null;
     peer: PeerView | null;
+    lab: LabBadge | null;
     participants: PublicParticipant[];
     pages: MeetingPageDefinition[];
     pageContents: Array<[string, PageContent]>;

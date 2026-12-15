@@ -451,6 +451,31 @@ export function registerHandlers(io: Server, roomManager: RoomManager) {
       }
     });
 
+    for (const event of [
+      'view',
+      'open',
+      'enroll',
+      'withdraw',
+      'dispatch',
+      'help',
+      'record',
+      'rescue',
+      'reveal',
+      'change',
+      'repeat',
+      'close',
+    ]) {
+      socket.on('lab:' + event, (payload: unknown, callback?: AckFn<SocketResult<unknown>>) => {
+        const identity = getAuthorizedSocketIdentity(socket, roomManager);
+        if (!identity) return ack(callback, failure('Not authenticated', 'NOT_AUTHENTICATED'));
+        const result = roomManager.labRequest(identity, event, payload);
+        // Free text is returned only on the requesting socket. Broadcast a badge on stage changes.
+        if (result.success && ['open', 'dispatch', 'reveal', 'close'].includes(event))
+          broadcastRoomState(io, roomManager);
+        ack(callback, result);
+      });
+    }
+
     for (const event of ['start', 'advance', 'stop', 'stats', 'vote'] as const) {
       socket.on('peer:' + event, (payload: unknown, callback?: AckFn<SocketResult<unknown>>) => {
         const identity = getAuthorizedSocketIdentity(socket, roomManager);
@@ -652,6 +677,7 @@ function broadcastRoomState(io: Server, roomManager: RoomManager) {
     hostId: snapshot.data.hostId,
     openCheckInRound: snapshot.data.openCheckInRound,
     peer: snapshot.data.peer,
+    lab: snapshot.data.lab,
     pages: snapshot.data.pages,
   });
 }

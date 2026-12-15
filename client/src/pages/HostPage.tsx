@@ -1,3 +1,4 @@
+import { TrialLab } from '../components/TrialLab';
 import { PeerLauncher } from '../components/PeerInstruction';
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
@@ -212,7 +213,15 @@ export function HostPage() {
           onEndRoom={handleRequestEndRoom}
         />
       ) : (
-        <MeetingStage topActions={liveTopActions} beforeContent={<PeerLauncher />} />
+        <MeetingStage
+          topActions={liveTopActions}
+          beforeContent={
+            <div className="lab-tools">
+              <PeerLauncher />
+              <TrialLab />
+            </div>
+          }
+        />
       )}
 
       {phase === 'live' ? <HostControls /> : null}

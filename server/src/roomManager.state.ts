@@ -8,6 +8,8 @@ import {
   RoomParticipant,
   RoomStateSync,
 } from './types';
+import { badge } from './lab';
+import { LabBadge } from './labProtocol';
 import { currentPeer, peerView, PeerView } from './peer';
 import { getOpenCheckIn } from './checkIn';
 import { cloneParticipantWorks } from './roomManager.validation';
@@ -20,6 +22,7 @@ export function buildPublicRoomSnapshot(room: Room): {
   hostId: string;
   openCheckInRound: number | null;
   peer: PeerView | null;
+  lab: LabBadge | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -31,6 +34,7 @@ export function buildPublicRoomSnapshot(room: Room): {
     currentStep: room.currentStep,
     hostId: room.hostId,
     openCheckInRound: getOpenCheckIn(room)?.round ?? null,
+    lab: badge(room.lab),
     peer: peerView(currentPeer(room.peerRounds)),
     participants: getPublicParticipants(room),
     pages: room.pages,
@@ -44,6 +48,7 @@ export function toRoomStateSync(room: Room, me: RoomParticipant): RoomStateSync 
     participants: getPublicParticipants(room),
     hostId: room.hostId,
     openCheckInRound: getOpenCheckIn(room)?.round ?? null,
+    lab: badge(room.lab),
     peer: peerView(currentPeer(room.peerRounds)),
     status: room.status,
     phase: room.phase,

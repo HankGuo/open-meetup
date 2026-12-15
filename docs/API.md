@@ -197,3 +197,12 @@ The server stores aggregate options under `{ round, open, ready, moreTime, help 
 and keeps only the latest answered round on the current participant session.
 This is not identity-proof voting. Returning to setup closes the open round.
 Room end or process exit discards all rounds (limit: 20 per room).
+
+## Field Lab
+
+In live mode, public `lab` is either null or `{ round, stage }`. Private acknowledgments use the [LabView contract](../server/src/labProtocol.ts); never forward a response to other sockets. All mutations except open require the exact current round and stage; job writes are first-write-only. A timed-out client should read its view before attempting a new action.
+
+- Any authenticated seat: `lab:view` → current role-specific projection, or null.
+- Host: `lab:open` with next round, brief, target (1–3), and replace=true if the prior round is closed. Advance with `lab:dispatch`, optionally `lab:rescue`, then `lab:reveal`, `lab:close`. Stages: collect → trial → repair → closed, or close early.
+- Participant: `lab:enroll` with station, goal, expected, or `lab:withdraw` while collecting. A non-enrolled participant can volunteer via `lab:help` during trial.
+- Assigned tester: `lab:record` or `lab:repeat` with job, verdict (done or stuck), observation. Owner: `lab:change` with job and change. The server determines identity and role from the current socket, never the payload.

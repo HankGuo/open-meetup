@@ -1,3 +1,5 @@
+import type { Lab } from './lab';
+import type { LabBadge } from './labProtocol';
 import type { PeerRound, PeerView } from './peer';
 export type UserRole = 'host' | 'participant';
 export type MeetingStatus = 'active' | 'ended';
@@ -64,6 +66,7 @@ export interface Room {
   outcomes: WorkshopOutcomes;
   checkIns: CheckInRound[];
   peerRounds: PeerRound[];
+  lab?: Lab;
   hostId: string;
   participants: Map<string, RoomParticipant>;
   status: MeetingStatus;
@@ -90,6 +93,7 @@ export interface RoomStateSync {
   openCheckInRound: number | null;
   answeredCheckInRound: number | null;
   peer: PeerView | null;
+  lab: LabBadge | null;
   answeredPeer: string | null;
   pageContents?: Array<[string, PageContent]>;
 }

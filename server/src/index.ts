@@ -416,6 +416,9 @@ function emitStateSync(io: Server, roomManager: RoomManager) {
     phase: snapshot.data.phase,
     currentStep: snapshot.data.currentStep,
     hostId: snapshot.data.hostId,
+    peer: snapshot.data.peer,
+    openCheckInRound: snapshot.data.openCheckInRound,
+    lab: snapshot.data.lab,
     pages: snapshot.data.pages,
   });
 }
