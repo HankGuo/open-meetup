@@ -763,3 +763,54 @@ test('workshop check-in is host-controlled, private and idempotent after reconne
   await resetRoom();
   assert.deepEqual((await emitWithAck(hostSocket, 'check-in:list', {})).data, []);
 });
+
+test('peer discussion hides both distributions until reveal, counts one per session even after reconnect', async () => {
+  await resetRoom();
+  const p = await connect(server.baseUrl);
+  assertFailure(await emitWithAck(p, 'peer:stats', {}), 'NOT_AUTHENTICATED');
+  const start = { id: 1, draft: { prompt: 'question', options: ['a', 'b'] } };
+  const host = (action, data = {}) => emitWithAck(hostSocket, 'peer:' + action, data);
+  assertFailure(await host('start', start), 'BAD_REQUEST');
+  const { data: me } = await emitWithAck(p, 'room:join', { userName: 'Learner' });
+  assertFailure(await emitWithAck(p, 'peer:stats', {}), 'NOT_AUTHORIZED');
+  assertFailure(await emitWithAck(p, 'peer:start', start), 'NOT_AUTHORIZED');
+  await emitWithAck(hostSocket, 'pages:update', { pages: [SHOWCASE_PAGE] });
+  await emitWithAck(hostSocket, 'control:start-live', {});
+  const first = { id: 1, stage: 'first', option: 0 };
+  assert.equal((await host('start', start)).success, true);
+  assertFailure(await emitWithAck(hostSocket, 'check-in:open', {}), 'BAD_REQUEST');
+  assertFailure(await host('vote', first), 'NOT_AUTHORIZED');
+  assertFailure(await emitWithAck(p, 'peer:vote', { ...first, option: 2 }), 'BAD_REQUEST');
+  assert.equal((await emitWithAck(p, 'peer:vote', first)).success, true);
+  p.close();
+  const restored = await connect(server.baseUrl);
+  const sync = await emitWithAck(restored, 'room:reconnect', { userId: me.userId, sessionId: me.sessionId });
+  assert.equal(sync.data.answeredPeer, '1:first');
+  assert.equal(sync.data.peer.comparison, undefined);
+  assert.equal(
+    sync.data.participants.some((person) => person.answeredPeer !== undefined),
+    false,
+  );
+  const vote = (data) => emitWithAck(restored, 'peer:vote', data);
+  await vote({ ...first, option: 1 });
+  assert.deepEqual((await host('stats')).data, {
+    current: { id: 1, first: 1, second: 0 },
+    next: 2,
+    history: [],
+  });
+  assert.equal((await host('advance', first)).success, true);
+  assertFailure(await host('advance', first), 'BAD_REQUEST');
+  assertFailure(await vote(first), 'BAD_REQUEST');
+  assert.equal((await host('advance', { id: 1, stage: 'discuss' })).success, true);
+  assertFailure(await vote(first), 'BAD_REQUEST');
+  const second = { id: 1, stage: 'second', option: 1 };
+  assert.equal((await vote(second)).success, true);
+  const result = waitForEvent(restored, 'state:sync', 5000, (s) => s.peer?.stage === 'reveal');
+  assert.equal((await host('advance', second)).success, true);
+  assert.equal((await result).peer.comparison, null);
+  assertFailure(await vote(second), 'BAD_REQUEST');
+  assert.equal((await emitWithAck(hostSocket, 'control:return-setup', {})).success, true);
+  assert.equal((await host('stats')).data.current, null);
+  await resetRoom();
+  assert.deepEqual((await host('stats')).data, { next: 1, current: null, history: [] });
+});

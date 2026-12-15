@@ -451,6 +451,19 @@ export function registerHandlers(io: Server, roomManager: RoomManager) {
       }
     });
 
+    for (const event of ['start', 'advance', 'stop', 'stats', 'vote'] as const) {
+      socket.on('peer:' + event, (payload: unknown, callback?: AckFn<SocketResult<unknown>>) => {
+        const identity = getAuthorizedSocketIdentity(socket, roomManager);
+        if (!identity) return ack(callback, failure('Not authenticated', 'NOT_AUTHENTICATED'));
+        // Voting is an O(1) counter update, not a room-wide roster broadcast.
+        if (event === 'vote') return ack(callback, roomManager.answerPeer(identity, payload));
+        if (event === 'stats') return ack(callback, roomManager.peerStats(identity));
+        const result = roomManager.hostPeer(identity, event, payload);
+        if (result.success) broadcastRoomState(io, roomManager);
+        ack(callback, result);
+      });
+    }
+
     const checkInActions = ['list', 'open', 'close'] as const;
     for (const action of checkInActions) {
       socket.on(
@@ -638,6 +651,7 @@ function broadcastRoomState(io: Server, roomManager: RoomManager) {
     currentStep: snapshot.data.currentStep,
     hostId: snapshot.data.hostId,
     openCheckInRound: snapshot.data.openCheckInRound,
+    peer: snapshot.data.peer,
     pages: snapshot.data.pages,
   });
 }

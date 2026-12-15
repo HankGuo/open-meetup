@@ -1,3 +1,4 @@
+import { advancePeer, currentPeer, peerView, totals, PeerAction, PeerView } from './peer';
 import { randomUUID } from 'crypto';
 import { getOpenCheckIn, isCheckInChoice, MAX_CHECK_IN_ROUNDS } from './checkIn';
 import {
@@ -63,6 +64,7 @@ type RoomOperationResult = SocketResult<{
   currentStep: number;
   hostId: string;
   openCheckInRound: number | null;
+  peer: PeerView | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -169,6 +171,7 @@ export class RoomManager {
       pages: createDefaultMeetingPages(),
       pageContents: new Map(),
       checkIns: [],
+      peerRounds: [],
       outcomes: { joinedSessions: 0, submittingSessions: 0, urlSubmissions: 0, imageSubmissions: 0 },
     };
 
@@ -492,6 +495,8 @@ export class RoomManager {
     auth.room.phase = 'setup';
     const round = getOpenCheckIn(auth.room);
     if (round) round.open = false;
+    const peer = currentPeer(auth.room.peerRounds);
+    if (peer) peer.closed = true;
     const maxStepIndex = Math.max(0, auth.room.pages.length - 1);
     if (auth.room.currentStep > maxStepIndex) {
       auth.room.currentStep = maxStepIndex;
@@ -835,6 +840,63 @@ export class RoomManager {
     };
   }
 
+  hostPeer(identity: SocketIdentity, action: PeerAction, payload: unknown): SocketResult<{ done: true }> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    if (auth.participant.role !== 'host') return this.fail('仅主持人可控制同题再投', 'NOT_AUTHORIZED');
+    if (auth.room.phase !== 'live' || getOpenCheckIn(auth.room))
+      return this.fail('请先开始播放并结束进度检查', 'BAD_REQUEST');
+    const error = advancePeer(auth.room.peerRounds, action, payload);
+    if (error) return this.fail(error, 'BAD_REQUEST');
+    this.store.saveRoom(auth.room);
+    return { success: true, data: { done: true } };
+  }
+
+  peerStats(
+    identity: SocketIdentity,
+  ): SocketResult<{ next: number; current: ReturnType<typeof totals> | null; history: PeerView[] }> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    if (auth.participant.role !== 'host') return this.fail('仅主持人可查看汇总', 'NOT_AUTHORIZED');
+    const rounds = auth.room.peerRounds;
+    const active = currentPeer(rounds);
+    return {
+      success: true,
+      data: {
+        next: rounds.length + 1,
+        current: active ? totals(active) : null,
+        history: rounds.filter((r) => r.stage === 'reveal').map((r) => peerView(r)!),
+      },
+    };
+  }
+
+  answerPeer(identity: SocketIdentity, payload: unknown): SocketResult<{ ballot: string }> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    if (auth.participant.role !== 'participant') return this.fail('仅参与者可投票', 'NOT_AUTHORIZED');
+    const round = currentPeer(auth.room.peerRounds);
+    const data = payload as { id?: unknown; stage?: unknown; option?: unknown } | undefined;
+    if (
+      !round ||
+      auth.room.phase !== 'live' ||
+      data?.id !== round.id ||
+      data?.stage !== round.stage ||
+      (round.stage !== 'first' && round.stage !== 'second')
+    )
+      return this.fail('本轮投票已关闭', 'BAD_REQUEST');
+    const index = data.option;
+    if (typeof index !== 'number' || !Number.isInteger(index) || index < 0 || index >= round.options.length)
+      return this.fail('选项无效', 'BAD_REQUEST');
+    const ballot = round.id + ':' + round.stage;
+    // Retry-safe first choice. Never persist the answer on the participant.
+    if (auth.participant.answeredPeer !== ballot) {
+      round[round.stage][index] += 1;
+      auth.participant.answeredPeer = ballot;
+      this.store.saveRoom(auth.room);
+    }
+    return { success: true, data: { ballot } };
+  }
+
   hostCheckIn(
     identity: SocketIdentity,
     action: 'list' | 'open' | 'close',
@@ -846,6 +908,7 @@ export class RoomManager {
 
     const active = getOpenCheckIn(auth.room);
     if (action === 'open') {
+      if (currentPeer(auth.room.peerRounds)) return this.fail('请先结束同题再投', 'BAD_REQUEST');
       if (auth.room.phase !== 'live') return this.fail('仅播放阶段可发起进度检查', 'BAD_REQUEST');
       if (!active) {
         if (auth.room.checkIns.length >= MAX_CHECK_IN_ROUNDS) {
@@ -994,6 +1057,7 @@ export class RoomManager {
     currentStep: number;
     hostId: string;
     openCheckInRound: number | null;
+    peer: PeerView | null;
     participants: PublicParticipant[];
     pages: MeetingPageDefinition[];
     pageContents: Array<[string, PageContent]>;

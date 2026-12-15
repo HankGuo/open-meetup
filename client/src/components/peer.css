@@ -1,0 +1,254 @@
+.peer-launch {
+  padding: 7px 14px;
+  display: flex;
+  justify-content: center;
+}
+.peer-launch > button,
+.peer-primary {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  background: #075952;
+  border-radius: 14px;
+  color: white;
+  padding: 10px 16px;
+  font-weight: 650;
+  font-size: 14px;
+  min-height: 44px;
+}
+.peer-launch > button span {
+  font-size: 12px;
+  color: #d9fff8;
+  font-weight: 400;
+}
+.peer {
+  color: #122f38;
+  overflow-wrap: anywhere;
+}
+.peer-host {
+  width: min(94vw, 680px);
+  max-height: 92dvh;
+  border: none;
+  overflow: auto;
+  margin: auto;
+  padding: clamp(16px, 4vw, 32px);
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 20px 80px #17353144;
+  text-align: left;
+}
+.peer-host::backdrop {
+  background: #112e39a8;
+  backdrop-filter: blur(5px);
+}
+.peer-vote {
+  margin: 12px auto 8px;
+  background: white;
+  padding: 8px 16px 16px;
+  border: 1px solid #c4dbd9;
+  border-radius: 16px;
+  max-height: 65dvh;
+  overflow: auto;
+  flex-shrink: 0;
+  width: min(94%, 700px);
+}
+.peer-split,
+.peer-buttons,
+.peer-key {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+}
+.peer h2 {
+  font-size: 23px;
+  font-weight: 750;
+}
+.peer-prompt {
+  font-size: clamp(18px, 3vw, 24px);
+  font-weight: 700;
+  line-height: 1.45;
+  margin: 10px 0 14px;
+}
+.peer-muted,
+.peer-notice p {
+  font-size: 14px;
+  font-weight: 400;
+  color: #435c65;
+  line-height: 1.65;
+  margin: 6px 0;
+}
+.peer-link {
+  color: #00655b;
+  font-weight: 650;
+  font-size: 14px;
+  min-height: 44px;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  padding: 0 2px;
+}
+.peer-primary {
+  margin-top: 12px;
+  min-height: 48px;
+  padding: 12px 22px;
+}
+.peer button:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+.peer button:not(:disabled):hover,
+.peer-launch > button:hover {
+  box-shadow: inset 0 0 0 2px #248c85;
+}
+.peer :focus-visible,
+.peer-launch > button:focus-visible {
+  outline: 3px solid #387dd8;
+  outline-offset: 2px;
+}
+.peer-input,
+.peer-item {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  text-align: left;
+  width: 100%;
+  font-size: 15px;
+  margin-bottom: 10px;
+}
+.peer-input span {
+  width: 36px;
+  flex-shrink: 0;
+  font-weight: 700;
+}
+.peer-input input {
+  min-width: 0;
+  flex: 1;
+  border-radius: 11px;
+  border: 1px solid #b7cece;
+  padding: 12px;
+  background: #f8fbfb;
+  color: #192f34;
+  font-size: 16px;
+}
+.peer-item {
+  padding: 10px 14px;
+  background: #f3f8f8;
+  border: 1px solid #dce9e8;
+  border-radius: 12px;
+  min-height: 48px;
+}
+.peer-item b {
+  font-weight: 750;
+  color: #00665c;
+}
+.peer-steps {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 6px;
+  margin-top: 16px;
+}
+.peer-steps li {
+  font-size: 13px;
+  padding: 10px 0;
+  color: #4d6570;
+  border-top: 4px solid #d0dfe2;
+}
+.peer-steps li[aria-current] {
+  color: #00655b;
+  font-weight: 700;
+  border-color: #008778;
+}
+.peer-notice {
+  border-radius: 16px;
+  background: #e5f7f3;
+  padding: 14px 16px;
+  color: #06514c;
+  font-weight: 650;
+  margin: 12px 0;
+}
+.peer-notice p {
+  margin-bottom: 0;
+}
+.peer [role='alert'] {
+  color: #a01f2b;
+  font-size: 14px;
+  margin-top: 10px;
+}
+.peer-key {
+  justify-content: flex-start;
+  font-weight: 600;
+  font-size: 14px;
+}
+.peer-key span,
+.peer-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.peer-key span::before {
+  content: '';
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #657997;
+}
+.peer-key span + span::before,
+.peer-line + .peer-line i {
+  background: #008478;
+}
+.peer-row,
+.peer-history {
+  padding: 14px 0;
+  border-top: 1px solid #dae5e6;
+  margin-top: 12px;
+}
+.peer-row {
+  padding-bottom: 0;
+}
+.peer-row small {
+  flex: none;
+  color: #08675d;
+  font-size: 13px;
+  font-weight: 650;
+}
+.peer-line {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  margin-top: 6px;
+}
+.peer-line > div {
+  flex: 1;
+  border-radius: 4px;
+  background: #edf2f3;
+  overflow: hidden;
+}
+.peer-line i {
+  display: block;
+  height: 10px;
+  background: #657997;
+}
+.peer-line b {
+  width: 100px;
+  text-align: right;
+  font-weight: 600;
+}
+.peer-history summary {
+  cursor: pointer;
+  padding: 12px 0;
+}
+@media (max-width: 480px) {
+  .peer-steps li {
+    font-size: 12px;
+  }
+  .peer-split {
+    gap: 7px;
+  }
+  .peer-launch > button {
+    font-size: 13px;
+    gap: 5px;
+  }
+  .peer-vote .peer-row small {
+    font-size: 12px;
+  }
+}

@@ -8,6 +8,7 @@ import {
   RoomParticipant,
   RoomStateSync,
 } from './types';
+import { currentPeer, peerView, PeerView } from './peer';
 import { getOpenCheckIn } from './checkIn';
 import { cloneParticipantWorks } from './roomManager.validation';
 
@@ -18,6 +19,7 @@ export function buildPublicRoomSnapshot(room: Room): {
   currentStep: number;
   hostId: string;
   openCheckInRound: number | null;
+  peer: PeerView | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -29,6 +31,7 @@ export function buildPublicRoomSnapshot(room: Room): {
     currentStep: room.currentStep,
     hostId: room.hostId,
     openCheckInRound: getOpenCheckIn(room)?.round ?? null,
+    peer: peerView(currentPeer(room.peerRounds)),
     participants: getPublicParticipants(room),
     pages: room.pages,
     pageContents: Array.from(room.pageContents.entries()),
@@ -41,6 +44,7 @@ export function toRoomStateSync(room: Room, me: RoomParticipant): RoomStateSync 
     participants: getPublicParticipants(room),
     hostId: room.hostId,
     openCheckInRound: getOpenCheckIn(room)?.round ?? null,
+    peer: peerView(currentPeer(room.peerRounds)),
     status: room.status,
     phase: room.phase,
     currentStep: room.currentStep,
@@ -50,6 +54,7 @@ export function toRoomStateSync(room: Room, me: RoomParticipant): RoomStateSync 
     sessionId: me.sessionId,
     ticket: me.ticket,
     answeredCheckInRound: me.answeredCheckInRound ?? null,
+    answeredPeer: me.answeredPeer ?? null,
   };
 
   if (room.pageContents.size > 0) {

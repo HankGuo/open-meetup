@@ -1,3 +1,4 @@
+import { ParticipantPeer } from '../components/PeerInstruction';
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { MeetingStage } from '../components/MeetingStage';
@@ -6,7 +7,7 @@ import { CheckCircle2, Copy, LogOut, Ticket } from 'lucide-react';
 import { STORAGE_KEYS } from '../context/storage';
 
 export function ParticipantPage() {
-  const { leaveRoom, phase, title, myTicket, openCheckInRound } = useMeeting();
+  const { leaveRoom, phase, title, myTicket, peer, openCheckInRound } = useMeeting();
   const [ticketConfirmed, setTicketConfirmed] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -118,7 +119,9 @@ export function ParticipantPage() {
         <MeetingStage
           topActions={liveTopActions}
           beforeContent={
-            !showTicketReminder && typeof openCheckInRound === 'number' ? (
+            !showTicketReminder && peer ? (
+              <ParticipantPeer key={peer.id + ':' + peer.stage} view={peer} />
+            ) : !showTicketReminder && typeof openCheckInRound === 'number' ? (
               <ParticipantCheckIn key={openCheckInRound} round={openCheckInRound} />
             ) : null
           }

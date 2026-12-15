@@ -1,5 +1,7 @@
 # Open Meetup
 
+**[同题再投：4 个浏览器试一场](./docs/peer-instruction.md)** · 主持人出题，大家先独立选择，再讨论、复投。比较两轮选择占比，不追踪个人改票。
+
 Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 **LAN-first 单房间实时互动系统**。
 
 它把“主持人讲 + 参与者看”的静态流程，升级为“主持人编排 + 参与者实时提交 + 全员同步展示”的互动流程，同时保持部署简单、可控、低运维成本。
@@ -10,6 +12,7 @@ Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 *
 training sessions and meetups where the venue network is unreliable or absent.
 
 - **Share → join → interact** — LAN address, nickname or ticket, live submissions and shared-screen sync
+- **Peer instruction** — freeze a question across two ballots, lock votes for discussion, then compare group distributions. [Try the four-session walkthrough](./docs/peer-instruction.md).
 - **Live check-in** — an optional three-button prompt with anonymous totals that tell a facilitator whether to pause
 - **Workshop outcomes** — hosts can save aggregate counters as CSV before closing the room
 - **LAN-first by design** — runs entirely on the local network, so it keeps working with no internet

@@ -3,7 +3,7 @@ import type { CheckInChoice, CheckInRound } from './types';
 
 type Result<T> = { success: true; data: T } | { success: false; error: { message: string } };
 
-async function request<T>(event: string, payload: object = {}) {
+export async function request<T>(event: string, payload: object = {}) {
   const response = await emitWithAck<Result<T>>(event, payload, 5000).catch(() => null);
   if (!response) throw new Error('无法连接到房间，请检查连接后重试。');
   if (!response.success) throw new Error(response.error.message);

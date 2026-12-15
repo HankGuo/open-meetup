@@ -22,7 +22,7 @@ export function downloadOutcomes(data: WorkshopOutcomes) {
   downloadCsv(buildOutcomesCsv(data), 'outcomes');
 }
 
-export function downloadCsv(csv: string, kind: 'check-in' | 'outcomes') {
+export function downloadCsv(csv: string, kind: 'check-in' | 'outcomes' | 'peer') {
   const file = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(file);

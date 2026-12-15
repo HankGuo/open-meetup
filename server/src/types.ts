@@ -1,3 +1,4 @@
+import type { PeerRound, PeerView } from './peer';
 export type UserRole = 'host' | 'participant';
 export type MeetingStatus = 'active' | 'ended';
 export type MeetingPhase = 'setup' | 'live';
@@ -25,6 +26,7 @@ export interface RoomParticipant {
   hasSubmitted?: boolean;
   /** Deduplication only. The selected option is never stored on a session. */
   answeredCheckInRound?: number;
+  answeredPeer?: string;
   ticket?: string;
   works?: ParticipantWorks;
 }
@@ -61,6 +63,7 @@ export interface Room {
   participantLimit: number;
   outcomes: WorkshopOutcomes;
   checkIns: CheckInRound[];
+  peerRounds: PeerRound[];
   hostId: string;
   participants: Map<string, RoomParticipant>;
   status: MeetingStatus;
@@ -86,6 +89,8 @@ export interface RoomStateSync {
   ticket?: string;
   openCheckInRound: number | null;
   answeredCheckInRound: number | null;
+  peer: PeerView | null;
+  answeredPeer: string | null;
   pageContents?: Array<[string, PageContent]>;
 }
 

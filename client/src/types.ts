@@ -60,11 +60,22 @@ export interface SessionCredentials {
   sessionId: string;
 }
 
+export interface PeerView {
+  id: number;
+  prompt: string;
+  options: string[];
+  stage: 'first' | 'discuss' | 'second' | 'reveal';
+  comparison?: { first: number[]; second: number[] } | null;
+}
+
 export interface MeetingContextType extends RoomState {
   myUserId: string;
   myRole: UserRole;
   myTicket: string;
   openCheckInRound: number | null;
+  peer: PeerView | null;
+  answeredPeer: string | null;
+  recordPeerAnswer: (ballot: string) => void;
   answeredCheckInRound: number | null;
   recordCheckInAnswer: (round: number) => void;
   isConnected: boolean;

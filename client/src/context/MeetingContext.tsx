@@ -11,6 +11,7 @@ import {
 import { emitWithAck, initSocket } from '../socket';
 import {
   MeetingContextType,
+  PeerView,
   LayoutTemplate,
   MeetingPageDefinition,
   MeetingPhase,
@@ -48,7 +49,9 @@ interface RoomSyncData {
   sessionId: string;
   ticket?: string;
   answeredCheckInRound: number | null;
+  answeredPeer: string | null;
   openCheckInRound: number | null;
+  peer: PeerView | null;
   pageContents?: Array<[string, { type: 'canvas' | 'image' | 'url' | 'html' | 'markdown'; content: string }]>;
 }
 
@@ -59,6 +62,7 @@ interface LeaveRoomData {
 
 interface StateSyncEvent {
   openCheckInRound: number | null;
+  peer: PeerView | null;
   participants: User[];
   phase: MeetingPhase;
   currentStep: number;
@@ -83,6 +87,8 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const [myUserId, setMyUserId] = useState('');
   const [myRole, setMyRole] = useState<UserRole>('participant');
   const [myTicket, setMyTicket] = useState('');
+  const [peer, setPeer] = useState<PeerView | null>(null);
+  const [answeredPeer, setAnsweredPeer] = useState<string | null>(null);
   const [openCheckInRound, setOpenCheckInRound] = useState<number | null>(null);
   const [answeredCheckInRound, setAnsweredCheckInRound] = useState<number | null>(null);
   const [title, setTitle] = useState('');
@@ -103,6 +109,8 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const resetRoomState = useCallback(() => {
     setTitle('');
     setOpenCheckInRound(null);
+    setPeer(null);
+    setAnsweredPeer(null);
     setAnsweredCheckInRound(null);
     setParticipants([]);
     setHostId('');
@@ -129,7 +137,9 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     (data: RoomSyncData) => {
       setTitle(data.title);
       setOpenCheckInRound(data.openCheckInRound);
+      setPeer(data.peer);
       setAnsweredCheckInRound(data.answeredCheckInRound);
+      setAnsweredPeer(data.answeredPeer);
       setParticipants(data.participants);
       setHostId(data.hostId);
       setPhase(data.phase);
@@ -525,6 +535,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
 
     const onStateSync = (data: StateSyncEvent) => {
       setOpenCheckInRound(data.openCheckInRound);
+      setPeer(data.peer);
       setParticipants(data.participants);
       setHostId(data.hostId);
       setPhase(data.phase);
@@ -624,6 +635,9 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     myTicket,
     openCheckInRound,
     answeredCheckInRound,
+    peer,
+    answeredPeer,
+    recordPeerAnswer: setAnsweredPeer,
     recordCheckInAnswer: setAnsweredCheckInRound,
     isConnected,
     isReconnecting,

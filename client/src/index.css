@@ -1,4 +1,4 @@
-@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600&family=Space+Grotesk:wght@500;600;700&display=swap');
+/* Use installed system fonts: a local workshop must not contact a font CDN. */
 
 @tailwind base;
 @tailwind components;

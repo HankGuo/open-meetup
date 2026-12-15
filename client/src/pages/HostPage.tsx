@@ -1,3 +1,4 @@
+import { PeerLauncher } from '../components/PeerInstruction';
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { MeetingStage } from '../components/MeetingStage';
@@ -211,7 +212,7 @@ export function HostPage() {
           onEndRoom={handleRequestEndRoom}
         />
       ) : (
-        <MeetingStage topActions={liveTopActions} />
+        <MeetingStage topActions={liveTopActions} beforeContent={<PeerLauncher />} />
       )}
 
       {phase === 'live' ? <HostControls /> : null}
