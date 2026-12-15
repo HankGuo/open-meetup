@@ -1,4 +1,5 @@
 import { randomUUID } from 'crypto';
+import { getOpenCheckIn, isCheckInChoice, MAX_CHECK_IN_ROUNDS } from './checkIn';
 import {
   ErrorResponse,
   MeetingStatus,
@@ -13,6 +14,7 @@ import {
   SocketIdentity,
   SocketResult,
   WorkshopOutcomes,
+  CheckInRound,
 } from './types';
 import {
   DISCONNECT_GRACE_MS,
@@ -60,6 +62,7 @@ type RoomOperationResult = SocketResult<{
   phase: MeetingPhase;
   currentStep: number;
   hostId: string;
+  openCheckInRound: number | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -165,6 +168,7 @@ export class RoomManager {
       updatedAt: now,
       pages: createDefaultMeetingPages(),
       pageContents: new Map(),
+      checkIns: [],
       outcomes: { joinedSessions: 0, submittingSessions: 0, urlSubmissions: 0, imageSubmissions: 0 },
     };
 
@@ -486,6 +490,8 @@ export class RoomManager {
     }
 
     auth.room.phase = 'setup';
+    const round = getOpenCheckIn(auth.room);
+    if (round) round.open = false;
     const maxStepIndex = Math.max(0, auth.room.pages.length - 1);
     if (auth.room.currentStep > maxStepIndex) {
       auth.room.currentStep = maxStepIndex;
@@ -829,6 +835,70 @@ export class RoomManager {
     };
   }
 
+  hostCheckIn(
+    identity: SocketIdentity,
+    action: 'list' | 'open' | 'close',
+    roundInput?: unknown,
+  ): SocketResult<CheckInRound[]> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    if (auth.participant.role !== 'host') return this.fail('仅主持人可管理进度检查', 'NOT_AUTHORIZED');
+
+    const active = getOpenCheckIn(auth.room);
+    if (action === 'open') {
+      if (auth.room.phase !== 'live') return this.fail('仅播放阶段可发起进度检查', 'BAD_REQUEST');
+      if (!active) {
+        if (auth.room.checkIns.length >= MAX_CHECK_IN_ROUNDS) {
+          return this.fail('本场进度检查已达到 20 轮上限', 'BAD_REQUEST');
+        }
+        auth.room.checkIns.push({
+          round: auth.room.checkIns.length + 1,
+          open: true,
+          ready: 0,
+          moreTime: 0,
+          help: 0,
+        });
+        this.store.saveRoom(auth.room);
+      }
+    } else if (action === 'close') {
+      if (typeof roundInput !== 'number' || !Number.isInteger(roundInput) || roundInput < 1) {
+        return this.fail('进度检查轮次无效', 'BAD_REQUEST');
+      }
+      const target = auth.room.checkIns[roundInput - 1];
+      if (!target) return this.fail('找不到此轮进度检查', 'BAD_REQUEST');
+      if (target.open) {
+        target.open = false;
+        this.store.saveRoom(auth.room);
+      }
+    }
+    return { success: true, data: auth.room.checkIns.map((round) => ({ ...round })) };
+  }
+
+  answerCheckIn(
+    identity: SocketIdentity,
+    roundInput: unknown,
+    choiceInput: unknown,
+  ): SocketResult<{ round: number }> {
+    const auth = this.authorize(identity);
+    if (!auth) return this.fail('未认证', 'NOT_AUTHENTICATED');
+    if (auth.participant.role !== 'participant') return this.fail('仅参与者可答复进度检查', 'NOT_AUTHORIZED');
+    if (!isCheckInChoice(choiceInput)) return this.fail('请选择一项进度', 'BAD_REQUEST');
+    if (typeof roundInput !== 'number' || !Number.isInteger(roundInput) || roundInput < 1) {
+      return this.fail('进度检查轮次无效', 'BAD_REQUEST');
+    }
+    // Retrying a lost acknowledgment is safe, even if the host has just closed this round.
+    if (auth.participant.answeredCheckInRound === roundInput)
+      return { success: true, data: { round: roundInput } };
+    const active = getOpenCheckIn(auth.room);
+    if (auth.room.phase !== 'live' || !active || roundInput !== active.round) {
+      return this.fail('此轮进度检查已结束', 'BAD_REQUEST');
+    }
+    active[choiceInput] += 1;
+    auth.participant.answeredCheckInRound = active.round;
+    this.store.saveRoom(auth.room);
+    return { success: true, data: { round: active.round } };
+  }
+
   getOutcomes(identity: SocketIdentity): SocketResult<WorkshopOutcomes> {
     const auth = this.authorize(identity);
     if (!auth) {
@@ -923,6 +993,7 @@ export class RoomManager {
     phase: MeetingPhase;
     currentStep: number;
     hostId: string;
+    openCheckInRound: number | null;
     participants: PublicParticipant[];
     pages: MeetingPageDefinition[];
     pageContents: Array<[string, PageContent]>;

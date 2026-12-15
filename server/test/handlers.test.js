@@ -88,13 +88,19 @@ async function resetRoom(options = {}) {
   return created.data;
 }
 
-function waitForEvent(socket, event, timeoutMs = 5_000) {
+function waitForEvent(socket, event, timeoutMs = 5_000, matches = () => true) {
   return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error(`timeout waiting for "${event}"`)), timeoutMs);
-    socket.once(event, (payload) => {
+    const listener = (payload) => {
+      if (!matches(payload)) return;
       clearTimeout(timer);
+      socket.off(event, listener);
       resolve(payload);
-    });
+    };
+    const timer = setTimeout(() => {
+      socket.off(event, listener);
+      reject(new Error('timeout waiting for ' + event));
+    }, timeoutMs);
+    socket.on(event, listener);
   });
 }
 
@@ -511,11 +517,12 @@ test.describe('room lifecycle', () => {
     assert.equal(joined.success, true);
 
     const kickedEvent = waitForEvent(participant, 'room:kicked');
+    const disconnected = waitForEvent(participant, 'disconnect');
     const result = await emitWithAck(hostSocket, 'room:kick', { userId: joined.data.userId });
 
     assert.equal(result.success, true);
     assert.equal(result.data.kickedUserId, joined.data.userId);
-    await kickedEvent;
+    await Promise.all([kickedEvent, disconnected]);
     assert.equal(participant.connected, false, 'the kicked client must be disconnected');
   });
 
@@ -693,4 +700,66 @@ test('host exports only counters after a participant submits, updates and leaves
   });
   assertFailure(await emitWithAck(participant, 'room:outcomes', {}), 'NOT_AUTHENTICATED');
   await endActiveRoom();
+});
+
+test('workshop check-in is host-controlled, private and idempotent after reconnect', async () => {
+  await resetRoom({ title: 'Private session' });
+  const p = await connect(server.baseUrl);
+  assertFailure(await emitWithAck(p, 'check-in:list', {}), 'NOT_AUTHENTICATED');
+  const earlyOpen = await emitWithAck(hostSocket, 'check-in:open', {});
+  assertFailure(earlyOpen, 'BAD_REQUEST');
+  const joined = await emitWithAck(p, 'room:join', { userName: 'Learner' });
+  assert.equal(joined.success, true);
+  assert.equal((await emitWithAck(hostSocket, 'pages:update', { pages: [SHOWCASE_PAGE] })).success, true);
+  assert.equal((await emitWithAck(hostSocket, 'control:start-live', {})).success, true);
+  const broadcast = waitForEvent(p, 'state:sync', 5000, (state) => state.openCheckInRound === 1);
+  const opened = await emitWithAck(hostSocket, 'check-in:open', {});
+  assert.deepEqual(opened.data, [{ round: 1, open: true, ready: 0, moreTime: 0, help: 0 }]);
+  assert.equal((await emitWithAck(hostSocket, 'check-in:open', {})).data.length, 1);
+  const state = await broadcast;
+  assert.equal(state.openCheckInRound, 1);
+  assert.equal(state.checkIns, undefined);
+  assert.equal(state.answeredCheckInRound, undefined);
+  assertFailure(await emitWithAck(p, 'check-in:list', {}), 'NOT_AUTHORIZED');
+  assertFailure(await emitWithAck(p, 'check-in:open', {}), 'NOT_AUTHORIZED');
+  assertFailure(await emitWithAck(p, 'check-in:close', { round: 1 }), 'NOT_AUTHORIZED');
+  assertFailure(
+    await emitWithAck(hostSocket, 'check-in:answer', { round: 1, choice: 'ready' }),
+    'NOT_AUTHORIZED',
+  );
+  assertFailure(await emitWithAck(p, 'check-in:answer', { round: 1, choice: 'unrecognized' }), 'BAD_REQUEST');
+  assert.deepEqual(await emitWithAck(p, 'check-in:answer', { round: 1, choice: 'ready' }), {
+    success: true,
+    data: { round: 1 },
+  });
+  assert.equal((await emitWithAck(p, 'check-in:answer', { round: 1, choice: 'help' })).success, true);
+
+  p.close();
+  const again = await connect(server.baseUrl);
+  const restored = await emitWithAck(again, 'room:reconnect', {
+    userId: joined.data.userId,
+    sessionId: joined.data.sessionId,
+  });
+  assert.equal(restored.success, true);
+  assert.equal(restored.data.answeredCheckInRound, 1);
+  assert.equal(restored.data.openCheckInRound, 1);
+  assert.equal(
+    restored.data.participants.some((user) => user.answeredCheckInRound !== undefined),
+    false,
+  );
+  assert.equal((await emitWithAck(again, 'check-in:answer', { round: 1, choice: 'help' })).success, true);
+
+  assert.deepEqual((await emitWithAck(hostSocket, 'check-in:close', { round: 1 })).data, [
+    { round: 1, open: false, ready: 1, moreTime: 0, help: 0 },
+  ]);
+  assert.equal((await emitWithAck(hostSocket, 'check-in:open', {})).data.at(-1).round, 2);
+  assert.equal((await emitWithAck(hostSocket, 'check-in:close', { round: 1 })).data.at(-1).open, true);
+  assert.equal((await emitWithAck(again, 'check-in:answer', { round: 2, choice: 'moreTime' })).success, true);
+  assert.equal((await emitWithAck(hostSocket, 'control:return-setup', {})).success, true);
+  assert.deepEqual((await emitWithAck(hostSocket, 'check-in:list', {})).data, [
+    { round: 1, open: false, ready: 1, moreTime: 0, help: 0 },
+    { round: 2, open: false, ready: 0, moreTime: 1, help: 0 },
+  ]);
+  await resetRoom();
+  assert.deepEqual((await emitWithAck(hostSocket, 'check-in:list', {})).data, []);
 });

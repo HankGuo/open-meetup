@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { MeetingStage } from '../components/MeetingStage';
+import { ParticipantCheckIn } from '../components/WorkshopCheckIn';
 import { CheckCircle2, Copy, LogOut, Ticket } from 'lucide-react';
 import { STORAGE_KEYS } from '../context/storage';
 
 export function ParticipantPage() {
-  const { leaveRoom, phase, title, myTicket } = useMeeting();
+  const { leaveRoom, phase, title, myTicket, openCheckInRound } = useMeeting();
   const [ticketConfirmed, setTicketConfirmed] = useState(true);
   const [copied, setCopied] = useState(false);
 
@@ -114,7 +115,14 @@ export function ParticipantPage() {
           </div>
         </div>
       ) : (
-        <MeetingStage topActions={liveTopActions} />
+        <MeetingStage
+          topActions={liveTopActions}
+          beforeContent={
+            !showTicketReminder && typeof openCheckInRound === 'number' ? (
+              <ParticipantCheckIn key={openCheckInRound} round={openCheckInRound} />
+            ) : null
+          }
+        />
       )}
 
       {showTicketReminder ? (

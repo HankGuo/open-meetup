@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { MeetingStage } from '../components/MeetingStage';
+import { CheckInExportButton, HostCheckIn } from '../components/WorkshopCheckIn';
 import { HostControls } from '../components/HostControls';
 import { HostSetupBoard } from '../components/HostSetupBoard';
-import { ArrowLeftCircle, CheckCircle2, Copy, LogOut, Ticket, XCircle } from 'lucide-react';
+import { ArrowLeftCircle, CheckCircle2, Copy, ListChecks, LogOut, Ticket, XCircle } from 'lucide-react';
 import { STORAGE_KEYS } from '../context/storage';
 import { downloadOutcomes } from '../utils/outcomes';
 
@@ -26,7 +27,9 @@ export function HostPage() {
   const [copiedShareAddress, setCopiedShareAddress] = useState(false);
   const [closeAction, setCloseAction] = useState<'leave' | 'end' | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportingCheckIn, setExportingCheckIn] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
+  const [checkInVisible, setCheckInVisible] = useState(false);
   const [endingRoom, setEndingRoom] = useState(false);
   const shareAddress = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -57,7 +60,7 @@ export function HostPage() {
   }
 
   async function handleExport() {
-    if (exporting || endingRoom) return;
+    if (exporting || exportingCheckIn || endingRoom) return;
     setExporting(true);
     setExportMessage('');
     try {
@@ -76,7 +79,7 @@ export function HostPage() {
   }
 
   async function handleConfirmEndRoom() {
-    if (endingRoom || exporting) {
+    if (endingRoom || exporting || exportingCheckIn) {
       return;
     }
     setEndingRoom(true);
@@ -152,6 +155,15 @@ export function HostPage() {
   const liveTopActions = (
     <>
       {liveTicket}
+      <button
+        type="button"
+        onClick={() => setCheckInVisible(true)}
+        className="stage-action-btn min-h-11"
+        aria-label="进度检查"
+        title="进度检查"
+      >
+        <ListChecks className="h-4 w-4" />
+      </button>
 
       <button
         type="button"
@@ -203,6 +215,7 @@ export function HostPage() {
       )}
 
       {phase === 'live' ? <HostControls /> : null}
+      {phase === 'live' && checkInVisible && <HostCheckIn onDismiss={() => setCheckInVisible(false)} />}
 
       {showTicketReminder ? (
         <div className="dialog-overlay fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -256,7 +269,7 @@ export function HostPage() {
               <button
                 type="button"
                 className="btn-base btn-secondary mt-3 w-full"
-                disabled={!isConnected || exporting || endingRoom}
+                disabled={!isConnected || exporting || exportingCheckIn || endingRoom}
                 onClick={() => void handleExport()}
               >
                 {exporting ? '正在导出…' : '导出匿名统计 CSV'}
@@ -264,6 +277,9 @@ export function HostPage() {
               <p className="mt-2 text-xs text-[var(--text-soft)]">
                 按参与会话统计，含提前离场；不含姓名、链接或作品。导出不会结束房间。
               </p>
+              <div className="mt-2">
+                <CheckInExportButton disabled={endingRoom || exporting} onBusyChange={setExportingCheckIn} />
+              </div>
               <p className="mt-1 text-xs" role="status">
                 {isConnected ? exportMessage : '网络已断开，重连后可导出。'}
               </p>
@@ -273,7 +289,7 @@ export function HostPage() {
                 type="button"
                 onClick={() => setCloseAction(null)}
                 className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
-                disabled={endingRoom || exporting}
+                disabled={endingRoom || exporting || exportingCheckIn}
               >
                 取消
               </button>
@@ -281,7 +297,7 @@ export function HostPage() {
                 type="button"
                 onClick={() => void handleConfirmEndRoom()}
                 className="btn-base btn-danger-soft h-9 rounded-md px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={endingRoom || exporting}
+                disabled={endingRoom || exporting || exportingCheckIn}
               >
                 {endingRoom ? '结束中...' : '确认结束'}
               </button>

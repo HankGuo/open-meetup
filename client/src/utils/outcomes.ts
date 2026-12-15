@@ -19,10 +19,14 @@ export function buildOutcomesCsv(data: WorkshopOutcomes) {
 }
 
 export function downloadOutcomes(data: WorkshopOutcomes) {
-  const file = new Blob([buildOutcomesCsv(data)], { type: 'text/csv;charset=utf-8' });
+  downloadCsv(buildOutcomesCsv(data), 'outcomes');
+}
+
+export function downloadCsv(csv: string, kind: 'check-in' | 'outcomes') {
+  const file = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const link = document.createElement('a');
   link.href = URL.createObjectURL(file);
-  link.download = 'open-meetup-outcomes-' + Date.now() + '.csv';
+  link.download = 'open-meetup-' + kind + '-' + Date.now() + '.csv';
   document.body.appendChild(link);
   try {
     link.click();

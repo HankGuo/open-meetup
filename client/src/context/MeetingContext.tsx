@@ -47,6 +47,8 @@ interface RoomSyncData {
   userRole: UserRole;
   sessionId: string;
   ticket?: string;
+  answeredCheckInRound: number | null;
+  openCheckInRound: number | null;
   pageContents?: Array<[string, { type: 'canvas' | 'image' | 'url' | 'html' | 'markdown'; content: string }]>;
 }
 
@@ -56,6 +58,7 @@ interface LeaveRoomData {
 }
 
 interface StateSyncEvent {
+  openCheckInRound: number | null;
   participants: User[];
   phase: MeetingPhase;
   currentStep: number;
@@ -80,6 +83,8 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const [myUserId, setMyUserId] = useState('');
   const [myRole, setMyRole] = useState<UserRole>('participant');
   const [myTicket, setMyTicket] = useState('');
+  const [openCheckInRound, setOpenCheckInRound] = useState<number | null>(null);
+  const [answeredCheckInRound, setAnsweredCheckInRound] = useState<number | null>(null);
   const [title, setTitle] = useState('');
   const [participants, setParticipants] = useState<User[]>([]);
   const [hostId, setHostId] = useState('');
@@ -97,6 +102,8 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
 
   const resetRoomState = useCallback(() => {
     setTitle('');
+    setOpenCheckInRound(null);
+    setAnsweredCheckInRound(null);
     setParticipants([]);
     setHostId('');
     setPhase('setup');
@@ -121,6 +128,8 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const applySyncData = useCallback(
     (data: RoomSyncData) => {
       setTitle(data.title);
+      setOpenCheckInRound(data.openCheckInRound);
+      setAnsweredCheckInRound(data.answeredCheckInRound);
       setParticipants(data.participants);
       setHostId(data.hostId);
       setPhase(data.phase);
@@ -515,6 +524,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     };
 
     const onStateSync = (data: StateSyncEvent) => {
+      setOpenCheckInRound(data.openCheckInRound);
       setParticipants(data.participants);
       setHostId(data.hostId);
       setPhase(data.phase);
@@ -612,6 +622,9 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     myUserId,
     myRole,
     myTicket,
+    openCheckInRound,
+    answeredCheckInRound,
+    recordCheckInAnswer: setAnsweredCheckInRound,
     isConnected,
     isReconnecting,
     error,

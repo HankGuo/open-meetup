@@ -10,6 +10,7 @@ Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 *
 training sessions and meetups where the venue network is unreliable or absent.
 
 - **Share → join → interact** — LAN address, nickname or ticket, live submissions and shared-screen sync
+- **Live check-in** — an optional three-button prompt with anonymous totals that tell a facilitator whether to pause
 - **Workshop outcomes** — hosts can save aggregate counters as CSV before closing the room
 - **LAN-first by design** — runs entirely on the local network, so it keeps working with no internet
 - **Host-controlled flow** — the host drives the pacing; participants submit from their own phones
@@ -103,6 +104,16 @@ Open Meetup 的假想用户是**“一位正在主持活动的引导者”**，�
 
 - 图片通过 HTTP 二进制上传（`POST /api/uploads/image`）
 - Socket 侧仅传作品 URL + 描述，避免 base64 大包推送
+
+### 进度检查：判断要不要等一等
+
+1. 主持人进入播放，点顶部的 **进度检查**（清单图标），再点 **发起进度检查**。
+2. 参与者可选“可以继续 / 还需要时间 / 需要帮助”，也可以不答。不需要另外扫码、注册或填写身份。主持人点 **刷新汇总** 查看最新数字；点 **结束本轮** 查看本轮最终汇总。
+3. 播放时或在结束确认框点 **下载进度检查 CSV**。每轮一行，只含轮次、状态和选项计数；房间清空后不能补导。
+
+这是给现场主持人的节奏提示，不是考勤、测验或课程成效证明。同一参与会话每轮只计一次，重连不会重复计数；重建身份是新会话。主持人拿不到个人选项，不宜在小组公开猜测谁选了什么。返回编排会自动结束当前轮；关闭统计面板不会结束当前轮。每场最多 20 轮，不在服务器持久保存。
+
+试用准备和验收见 [现场试用指南](./docs/workshop-pilot.md)。
 
 ### 主持人如何保留活动统计
 
@@ -269,6 +280,7 @@ npm start -- --host-password my-secret-1 --port 8080
 - 房间生命周期：`room:create` / `room:join` / `room:reconnect` / `room:leave` / `room:end` / `room:kick`（主持人移出参与者）
 - 主持控制：`control:start-live` / `control:return-setup` / `control:next` / `control:prev`
 - 编排相关：`pages:update` / `page:update` / `layout:import`
+- 进度检查：`check-in:open/list/close`（仅主持人）和 `check-in:answer`（仅参与者）
 - 匿名统计：`room:outcomes`（仅主持人，私有回执，不广播）
 - 互动提交：`work:submit` / `upload:revert`
 - 服务端推送：`state:sync`（不含页面内容）/ `content:update`（内容增量）/ `content:reset`（内容全量重置）/ `room:closed` / `room:kicked` / `rate:limited`

@@ -1130,3 +1130,19 @@ test('outcomes survive reconnect, resubmission and expiry without retaining remo
     imageSubmissions: 0,
   });
 });
+
+test('check-in history is bounded and an earlier close cannot close the current round', async () => {
+  const manager = createManager();
+  const host = getHostIdentity(manager.createRoom('Host', 'Demo', '12345678', 'host'));
+  await seedPages(manager, host);
+  assert.equal(manager.startLive(host).success, true);
+  for (let round = 1; round <= 20; round++) {
+    const opened = manager.hostCheckIn(host, 'open');
+    assert.equal(opened.success, true);
+    assert.equal(opened.data.length, round);
+    if (round > 1) assert.equal(manager.hostCheckIn(host, 'close', round - 1).data.at(-1).open, true);
+    assert.equal(manager.hostCheckIn(host, 'close', round).data.at(-1).open, false);
+  }
+  assert.equal(manager.hostCheckIn(host, 'open').success, false);
+  assert.equal(manager.hostCheckIn(host, 'list').data.length, 20);
+});

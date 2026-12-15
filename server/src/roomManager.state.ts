@@ -8,6 +8,7 @@ import {
   RoomParticipant,
   RoomStateSync,
 } from './types';
+import { getOpenCheckIn } from './checkIn';
 import { cloneParticipantWorks } from './roomManager.validation';
 
 export function buildPublicRoomSnapshot(room: Room): {
@@ -16,6 +17,7 @@ export function buildPublicRoomSnapshot(room: Room): {
   phase: MeetingPhase;
   currentStep: number;
   hostId: string;
+  openCheckInRound: number | null;
   participants: PublicParticipant[];
   pages: MeetingPageDefinition[];
   pageContents: Array<[string, PageContent]>;
@@ -26,6 +28,7 @@ export function buildPublicRoomSnapshot(room: Room): {
     phase: room.phase,
     currentStep: room.currentStep,
     hostId: room.hostId,
+    openCheckInRound: getOpenCheckIn(room)?.round ?? null,
     participants: getPublicParticipants(room),
     pages: room.pages,
     pageContents: Array.from(room.pageContents.entries()),
@@ -37,6 +40,7 @@ export function toRoomStateSync(room: Room, me: RoomParticipant): RoomStateSync 
     title: room.title,
     participants: getPublicParticipants(room),
     hostId: room.hostId,
+    openCheckInRound: getOpenCheckIn(room)?.round ?? null,
     status: room.status,
     phase: room.phase,
     currentStep: room.currentStep,
@@ -45,6 +49,7 @@ export function toRoomStateSync(room: Room, me: RoomParticipant): RoomStateSync 
     userRole: me.role,
     sessionId: me.sessionId,
     ticket: me.ticket,
+    answeredCheckInRound: me.answeredCheckInRound ?? null,
   };
 
   if (room.pageContents.size > 0) {

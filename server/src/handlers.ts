@@ -451,6 +451,38 @@ export function registerHandlers(io: Server, roomManager: RoomManager) {
       }
     });
 
+    const checkInActions = ['list', 'open', 'close'] as const;
+    for (const action of checkInActions) {
+      socket.on(
+        'check-in:' + action,
+        (payload: { round?: unknown } | undefined, callback?: AckFn<SocketResult<unknown>>) => {
+          const identity = getAuthorizedSocketIdentity(socket, roomManager);
+          if (!identity) {
+            ack(callback, failure('Not authenticated', 'NOT_AUTHENTICATED'));
+            return;
+          }
+          const result = roomManager.hostCheckIn(identity, action, payload?.round);
+          if (result.success && action !== 'list') broadcastRoomState(io, roomManager);
+          ack(callback, result);
+        },
+      );
+    }
+
+    socket.on(
+      'check-in:answer',
+      (
+        payload: { round?: unknown; choice?: unknown } | undefined,
+        callback?: AckFn<SocketResult<unknown>>,
+      ) => {
+        const identity = getAuthorizedSocketIdentity(socket, roomManager);
+        if (!identity) {
+          ack(callback, failure('Not authenticated', 'NOT_AUTHENTICATED'));
+          return;
+        }
+        ack(callback, roomManager.answerCheckIn(identity, payload?.round, payload?.choice));
+      },
+    );
+
     // One private acknowledgement only; never broadcast the report.
     socket.on('room:outcomes', (_payload: unknown, callback?: AckFn<SocketResult<unknown>>) => {
       const identity = getAuthorizedSocketIdentity(socket, roomManager);
@@ -605,6 +637,7 @@ function broadcastRoomState(io: Server, roomManager: RoomManager) {
     phase: snapshot.data.phase,
     currentStep: snapshot.data.currentStep,
     hostId: snapshot.data.hostId,
+    openCheckInRound: snapshot.data.openCheckInRound,
     pages: snapshot.data.pages,
   });
 }

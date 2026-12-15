@@ -23,6 +23,8 @@ export interface RoomParticipant {
   lastSeenAt: number;
   /** Kept only for the lifetime of this session, not broadcast. */
   hasSubmitted?: boolean;
+  /** Deduplication only. The selected option is never stored on a session. */
+  answeredCheckInRound?: number;
   ticket?: string;
   works?: ParticipantWorks;
 }
@@ -58,6 +60,7 @@ export interface Room {
   title: string;
   participantLimit: number;
   outcomes: WorkshopOutcomes;
+  checkIns: CheckInRound[];
   hostId: string;
   participants: Map<string, RoomParticipant>;
   status: MeetingStatus;
@@ -81,6 +84,8 @@ export interface RoomStateSync {
   userRole: UserRole;
   sessionId: string;
   ticket?: string;
+  openCheckInRound: number | null;
+  answeredCheckInRound: number | null;
   pageContents?: Array<[string, PageContent]>;
 }
 
@@ -117,4 +122,14 @@ export interface WorkshopOutcomes {
   submittingSessions: number;
   urlSubmissions: number;
   imageSubmissions: number;
+}
+
+export type CheckInChoice = 'ready' | 'moreTime' | 'help';
+
+export interface CheckInRound {
+  round: number;
+  open: boolean;
+  ready: number;
+  moreTime: number;
+  help: number;
 }

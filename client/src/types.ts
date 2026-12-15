@@ -64,6 +64,9 @@ export interface MeetingContextType extends RoomState {
   myUserId: string;
   myRole: UserRole;
   myTicket: string;
+  openCheckInRound: number | null;
+  answeredCheckInRound: number | null;
+  recordCheckInAnswer: (round: number) => void;
   isConnected: boolean;
   isReconnecting: boolean;
   error: string | null;
@@ -97,4 +100,14 @@ export interface WorkshopOutcomes {
   submittingSessions: number;
   urlSubmissions: number;
   imageSubmissions: number;
+}
+
+export type CheckInChoice = 'ready' | 'moreTime' | 'help';
+
+export interface CheckInRound {
+  round: number;
+  open: boolean;
+  ready: number;
+  moreTime: number;
+  help: number;
 }

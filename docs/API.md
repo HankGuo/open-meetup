@@ -178,3 +178,22 @@ Server push:
   locked out per IP after repeated failures; password comparison is constant-time.
 - Invalid ticket/session always returns authentication/authorization errors.
 - A ticket bound to a live connection cannot be hijacked by a second connection.
+
+## Workshop check-in
+
+Uses the current authenticated Socket.IO session and the existing success/error
+acknowledgment. `state:sync` advertises only `openCheckInRound` (a number or
+`null`). A private create/join/reconnect response also includes the recipient's
+`answeredCheckInRound`; it is not in the public roster.
+
+| Event             | Role            | Payload                                                 | Successful acknowledgment data                                                                 |
+| ----------------- | --------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `check-in:open`   | Host, live only | `{}`                                                    | Host-only aggregate round array; opening twice returns the current round                       |
+| `check-in:list`   | Host            | `{}`                                                    | Host-only aggregate round array                                                                |
+| `check-in:close`  | Host            | `{ round }`                                             | Host-only aggregate round array; a repeat close of an earlier round does not close a later one |
+| `check-in:answer` | Participant     | `{ round, choice }`, one of `ready`, `moreTime`, `help` | `{ round }`; a repeat for the latest answered round acknowledges without altering totals       |
+
+The server stores aggregate options under `{ round, open, ready, moreTime, help }`
+and keeps only the latest answered round on the current participant session.
+This is not identity-proof voting. Returning to setup closes the open round.
+Room end or process exit discards all rounds (limit: 20 per room).

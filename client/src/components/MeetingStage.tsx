@@ -7,9 +7,10 @@ import { ShowcasePage } from './ShowcasePage';
 
 interface MeetingStageProps {
   topActions?: ReactNode;
+  beforeContent?: ReactNode;
 }
 
-export function MeetingStage({ topActions }: MeetingStageProps) {
+export function MeetingStage({ topActions, beforeContent }: MeetingStageProps) {
   const { currentStep, pages } = useMeeting();
   const currentPage = pages[currentStep];
   const pageTitle =
@@ -18,6 +19,7 @@ export function MeetingStage({ topActions }: MeetingStageProps) {
   return (
     <div className="relative flex min-h-0 flex-1 flex-col overflow-hidden pt-11 md:pt-12">
       <ParticipantRosterBar topActions={topActions} />
+      {beforeContent}
 
       <div className="mx-auto flex min-h-0 w-full max-w-[1480px] flex-1 px-3 pb-4 md:px-5">
         {!currentPage && (

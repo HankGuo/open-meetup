@@ -40,8 +40,8 @@ node scripts/smoke-outcomes.cjs
 
 Set `CHROMIUM_PATH` instead of installing a browser to use a compatible
 local executable. The test starts an isolated, loopback-only production
-server, creates host and attendee browser contexts, submits a link, leaves
-early, checks the downloaded aggregate CSV and closes the room.
+server, creates host and attendee browser contexts, runs a check-in at a phone viewport using the keyboard, submits a link, leaves
+early, checks both downloaded aggregate CSVs and closes the room.
 
 ## Layout
 
