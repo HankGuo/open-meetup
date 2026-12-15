@@ -268,7 +268,13 @@ async function stopCommand({ silent = false } = {}) {
 }
 
 function getLanIp() {
-  const all = os.networkInterfaces();
+  let all;
+  try {
+    all = os.networkInterfaces();
+  } catch {
+    console.warn('无法枚举网卡，以下仅为本机地址。请手动确认局域网地址后再分享。');
+    return 'localhost';
+  }
   for (const name of Object.keys(all)) {
     const addresses = all[name] || [];
     for (const item of addresses) {

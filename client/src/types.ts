@@ -77,6 +77,7 @@ export interface MeetingContextType extends RoomState {
   joinRoom: (userName: string, ticket?: string) => Promise<boolean>;
   leaveRoom: () => Promise<boolean>;
   endRoom: () => Promise<boolean>;
+  getOutcomes: () => Promise<WorkshopOutcomes | null>;
   startLive: () => Promise<boolean>;
   returnToSetup: () => Promise<boolean>;
   nextStep: () => Promise<boolean>;
@@ -88,4 +89,12 @@ export interface MeetingContextType extends RoomState {
   revertUploadedImage: (url: string) => Promise<void>;
   kickParticipant: (targetUserId: string) => Promise<boolean>;
   clearError: () => void;
+}
+
+/** Room-lifetime counters, never participant identifiers or user-provided text. */
+export interface WorkshopOutcomes {
+  joinedSessions: number;
+  submittingSessions: number;
+  urlSubmissions: number;
+  imageSubmissions: number;
 }

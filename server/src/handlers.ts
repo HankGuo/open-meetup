@@ -451,6 +451,16 @@ export function registerHandlers(io: Server, roomManager: RoomManager) {
       }
     });
 
+    // One private acknowledgement only; never broadcast the report.
+    socket.on('room:outcomes', (_payload: unknown, callback?: AckFn<SocketResult<unknown>>) => {
+      const identity = getAuthorizedSocketIdentity(socket, roomManager);
+      if (!identity) {
+        ack(callback, failure('Not authenticated', 'NOT_AUTHENTICATED'));
+        return;
+      }
+      ack(callback, roomManager.getOutcomes(identity));
+    });
+
     socket.on('work:submit', async (payload: WorkSubmitPayload, callback?: AckFn<SocketResult<unknown>>) => {
       try {
         const identity = getAuthorizedSocketIdentity(socket, roomManager);

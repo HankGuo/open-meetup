@@ -27,6 +27,22 @@ npm run format  # prettier --check
 CI runs all three on every push, installs with `npm ci` from the committed
 lockfile, and enforces `prettier` formatting.
 
+## Browser smoke test
+
+After `npm test` builds both workspaces, run the optional Playwright smoke
+in a local development checkout. These tools are not required at runtime:
+
+```bash
+npm install --no-save --package-lock=false playwright@1.66.0
+npx playwright install chromium
+node scripts/smoke-outcomes.cjs
+```
+
+Set `CHROMIUM_PATH` instead of installing a browser to use a compatible
+local executable. The test starts an isolated, loopback-only production
+server, creates host and attendee browser contexts, submits a link, leaves
+early, checks the downloaded aggregate CSV and closes the room.
+
 ## Layout
 
 - `server/` — Socket.IO server, room state, asset storage (Node + TypeScript).

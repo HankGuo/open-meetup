@@ -40,6 +40,7 @@ const HOST_ONLY_EVENTS = [
   ['pages:update', { pages: [SHOWCASE_PAGE] }],
   ['page:update', { pageId: SHOWCASE_PAGE.id, content: { type: 'url', content: 'https://a.test' } }],
   ['layout:import', { template: { version: 1, pages: [] } }],
+  ['room:outcomes', {}],
   ['room:end', {}],
   ['room:kick', { userId: 'nobody' }],
 ];
@@ -662,4 +663,34 @@ test.describe('host password brute force lockout', () => {
 
     assertFailure(locked, 'RATE_LIMITED', '口令尝试过于频繁');
   });
+});
+
+test('host exports only counters after a participant submits, updates and leaves', async () => {
+  await resetRoom({ title: 'Private session' });
+  const participant = await connect(server.baseUrl);
+  for (const [client, event, data] of [
+    [hostSocket, 'pages:update', { pages: [SHOWCASE_PAGE] }],
+    [participant, 'room:join', { userName: 'Private name' }],
+    [hostSocket, 'control:start-live', {}],
+    [
+      participant,
+      'work:submit',
+      { pageId: SHOWCASE_PAGE.id, url: 'https://a.example', description: 'Private work' },
+    ],
+    [
+      participant,
+      'work:submit',
+      { pageId: SHOWCASE_PAGE.id, url: 'https://b.example', description: 'Changed work' },
+    ],
+    [participant, 'room:leave', {}],
+  ]) {
+    const result = await emitWithAck(client, event, data);
+    assert.equal(result.success, true, event);
+  }
+  assert.deepEqual(await emitWithAck(hostSocket, 'room:outcomes', {}), {
+    success: true,
+    data: { joinedSessions: 1, submittingSessions: 1, urlSubmissions: 2, imageSubmissions: 0 },
+  });
+  assertFailure(await emitWithAck(participant, 'room:outcomes', {}), 'NOT_AUTHENTICATED');
+  await endActiveRoom();
 });

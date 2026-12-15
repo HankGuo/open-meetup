@@ -39,6 +39,7 @@ function buildRoom() {
       },
     ],
     pageContents: new Map(),
+    outcomes: { joinedSessions: 0, submittingSessions: 0, urlSubmissions: 0, imageSubmissions: 0 },
   };
 }
 
@@ -51,4 +52,15 @@ test('MemoryStore save/load/clear lifecycle', () => {
   assert.equal(store.loadRoom(), room);
   store.clearAll();
   assert.equal(store.loadRoom(), null);
+});
+
+test('discarding a room also discards cumulative outcome counters', () => {
+  const store = new MemoryStore();
+  const room = buildRoom();
+  room.outcomes.joinedSessions = 3;
+  store.saveRoom(room);
+  assert.equal(store.loadRoom().outcomes.joinedSessions, 3);
+  store.clearAll();
+  store.saveRoom(buildRoom());
+  assert.equal(store.loadRoom().outcomes.joinedSessions, 0);
 });

@@ -5,14 +5,28 @@ import { HostControls } from '../components/HostControls';
 import { HostSetupBoard } from '../components/HostSetupBoard';
 import { ArrowLeftCircle, CheckCircle2, Copy, LogOut, Ticket, XCircle } from 'lucide-react';
 import { STORAGE_KEYS } from '../context/storage';
+import { downloadOutcomes } from '../utils/outcomes';
 
 export function HostPage() {
-  const { leaveRoom, endRoom, phase, returnToSetup, pages, currentStep, myTicket, title } = useMeeting();
+  const {
+    leaveRoom,
+    endRoom,
+    isConnected,
+    getOutcomes,
+    phase,
+    returnToSetup,
+    pages,
+    currentStep,
+    myTicket,
+    title,
+  } = useMeeting();
   const [setupFocusPageId, setSetupFocusPageId] = useState<string | null>(null);
   const [ticketConfirmed, setTicketConfirmed] = useState(true);
   const [copied, setCopied] = useState(false);
   const [copiedShareAddress, setCopiedShareAddress] = useState(false);
-  const [showEndConfirm, setShowEndConfirm] = useState(false);
+  const [closeAction, setCloseAction] = useState<'leave' | 'end' | null>(null);
+  const [exporting, setExporting] = useState(false);
+  const [exportMessage, setExportMessage] = useState('');
   const [endingRoom, setEndingRoom] = useState(false);
   const shareAddress = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -33,20 +47,45 @@ export function HostPage() {
   }, [myTicket]);
 
   function handleRequestEndRoom() {
-    setShowEndConfirm(true);
+    setExportMessage('');
+    setCloseAction('end');
+  }
+
+  function handleRequestLeaveRoom() {
+    setExportMessage('');
+    setCloseAction('leave');
+  }
+
+  async function handleExport() {
+    if (exporting || endingRoom) return;
+    setExporting(true);
+    setExportMessage('');
+    try {
+      const data = await getOutcomes();
+      if (!data) {
+        setExportMessage('获取统计失败，请确认连接后重试。');
+        return;
+      }
+      downloadOutcomes(data);
+      setExportMessage('已发起下载，请确认文件已保存后再结束。');
+    } catch {
+      setExportMessage('导出失败，请检查浏览器下载设置后重试。');
+    } finally {
+      setExporting(false);
+    }
   }
 
   async function handleConfirmEndRoom() {
-    if (endingRoom) {
+    if (endingRoom || exporting) {
       return;
     }
     setEndingRoom(true);
-    const success = await endRoom();
+    const success = closeAction === 'leave' ? await leaveRoom() : await endRoom();
     if (!success) {
       setEndingRoom(false);
       return;
     }
-    setShowEndConfirm(false);
+    setCloseAction(null);
     setEndingRoom(false);
   }
 
@@ -116,7 +155,7 @@ export function HostPage() {
 
       <button
         type="button"
-        onClick={() => void leaveRoom()}
+        onClick={handleRequestLeaveRoom}
         aria-label="退出"
         title="退出"
         className="stage-action-btn"
@@ -156,7 +195,7 @@ export function HostPage() {
           ticketCode={myTicket}
           copiedTicket={copied}
           onCopyTicket={() => void handleCopyTicket()}
-          onLeaveRoom={() => void leaveRoom()}
+          onLeaveRoom={handleRequestLeaveRoom}
           onEndRoom={handleRequestEndRoom}
         />
       ) : (
@@ -202,7 +241,7 @@ export function HostPage() {
         </div>
       ) : null}
 
-      {showEndConfirm ? (
+      {closeAction ? (
         <div className="dialog-overlay fixed inset-0 z-[72] flex items-center justify-center p-4">
           <div
             className="dialog-panel w-full max-w-md overflow-hidden"
@@ -212,15 +251,29 @@ export function HostPage() {
               <p className="text-xs font-semibold tracking-[0.08em] text-rose-600">结束确认</p>
               <h3 className="mt-1 text-lg font-semibold text-[var(--text)]">确定结束房间？</h3>
               <p className="mt-2 text-sm text-[var(--text-soft)]">
-                结束后所有参与者会立即退出，房间状态与本地存储将一并清理。
+                主持人退出也会结束房间。结束后统计与作品都会清除，需要统计请先下载。
+              </p>
+              <button
+                type="button"
+                className="btn-base btn-secondary mt-3 w-full"
+                disabled={!isConnected || exporting || endingRoom}
+                onClick={() => void handleExport()}
+              >
+                {exporting ? '正在导出…' : '导出匿名统计 CSV'}
+              </button>
+              <p className="mt-2 text-xs text-[var(--text-soft)]">
+                按参与会话统计，含提前离场；不含姓名、链接或作品。导出不会结束房间。
+              </p>
+              <p className="mt-1 text-xs" role="status">
+                {isConnected ? exportMessage : '网络已断开，重连后可导出。'}
               </p>
             </div>
             <div className="flex items-center justify-end gap-2 px-5 py-3">
               <button
                 type="button"
-                onClick={() => setShowEndConfirm(false)}
+                onClick={() => setCloseAction(null)}
                 className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
-                disabled={endingRoom}
+                disabled={endingRoom || exporting}
               >
                 取消
               </button>
@@ -228,7 +281,7 @@ export function HostPage() {
                 type="button"
                 onClick={() => void handleConfirmEndRoom()}
                 className="btn-base btn-danger-soft h-9 rounded-md px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={endingRoom}
+                disabled={endingRoom || exporting}
               >
                 {endingRoom ? '结束中...' : '确认结束'}
               </button>

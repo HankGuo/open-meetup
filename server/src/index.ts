@@ -325,7 +325,15 @@ ${lanHint}
 
 function getLanIPv4Addresses(): string[] {
   const results: string[] = [];
-  const interfaces = os.networkInterfaces();
+  let interfaces: ReturnType<typeof os.networkInterfaces>;
+  try {
+    interfaces = os.networkInterfaces();
+  } catch {
+    // A restricted container can listen on a socket but disallow interface
+    // enumeration. The startup banner must not bring down a healthy server.
+    console.warn('[server] 无法枚举本地网卡，请手动确认可访问的地址。');
+    return [];
+  }
   for (const addresses of Object.values(interfaces)) {
     for (const item of addresses ?? []) {
       if (item.family === 'IPv4' && !item.internal) {

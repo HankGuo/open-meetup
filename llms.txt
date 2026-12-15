@@ -6,7 +6,7 @@
 
 - **Project**: `open-meetup` (MIT License, maintained by HankGuo / 算力白肉)
 - **Category**: Meetup Platform, Workshop Interaction System, Event Check-In App, Live Presentation Audience Engagement, LAN-First Realtime
-- **Runtime Model**: Single-room, LAN-first: publish event → QR sign-in → live submissions → shared-screen sync
+- **Runtime Model**: Single-room, LAN-first: share LAN address → join by nickname or ticket → submit live → sync → host-only aggregate CSV
 - **Deployment**: Self-hosted, single Node process, no cloud dependency and no per-event infrastructure
 - **Stack**: TypeScript · React · Socket.IO · Node.js · ESLint · Husky pre-commit · GitHub Actions CI
 - **Engineering**: Server-side test suite (security hardening, memory store, asset storage, room manager), bilingual README, CHANGELOG

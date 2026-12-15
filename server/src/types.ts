@@ -21,6 +21,8 @@ export interface RoomParticipant {
   socketId: string | null;
   online: boolean;
   lastSeenAt: number;
+  /** Kept only for the lifetime of this session, not broadcast. */
+  hasSubmitted?: boolean;
   ticket?: string;
   works?: ParticipantWorks;
 }
@@ -55,6 +57,7 @@ export interface Room {
   id: string;
   title: string;
   participantLimit: number;
+  outcomes: WorkshopOutcomes;
   hostId: string;
   participants: Map<string, RoomParticipant>;
   status: MeetingStatus;
@@ -107,3 +110,11 @@ export interface ErrorResponse {
 }
 
 export type SocketResult<T> = { success: true; data: T } | { success: false; error: ErrorResponse };
+
+/** Room-lifetime counters, never participant identifiers or user-provided text. */
+export interface WorkshopOutcomes {
+  joinedSessions: number;
+  submittingSessions: number;
+  urlSubmissions: number;
+  imageSubmissions: number;
+}

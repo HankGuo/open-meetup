@@ -18,6 +18,7 @@ import {
   SessionCredentials,
   User,
   UserRole,
+  WorkshopOutcomes,
 } from '../types';
 import { STORAGE_KEYS, clearAllLocalStorage } from './storage';
 import { createDefaultMeetingPages } from '../meetingConfig';
@@ -313,6 +314,12 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     clearSession();
     return true;
   }, [clearSession, handleSocketFailure, isConnected, resetRoomState, safeEmit]);
+
+  const getOutcomes = useCallback(async (): Promise<WorkshopOutcomes | null> => {
+    if (!isConnected) return null;
+    const response = (await safeEmit('room:outcomes', {})) as SocketResponse<WorkshopOutcomes> | null;
+    return response?.success ? response.data : null;
+  }, [isConnected, safeEmit]);
 
   const endRoom = useCallback(async (): Promise<boolean> => {
     const session = sessionRef.current;
@@ -612,6 +619,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     joinRoom,
     leaveRoom,
     endRoom,
+    getOutcomes,
     startLive,
     returnToSetup,
     prevStep,

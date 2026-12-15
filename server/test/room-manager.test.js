@@ -1090,3 +1090,43 @@ function safeCleanupUploadRoot() {
     // ignore cleanup failure
   }
 }
+
+test('outcomes survive reconnect, resubmission and expiry without retaining removed work', async () => {
+  const manager = createManager();
+  const host = getHostIdentity(manager.createRoom('Host', 'Private title', '12345678', 'host'));
+  const pages = await seedPages(manager, host);
+  manager.startLive(host);
+  const a = manager.joinRoom('Alice', 'socket-1').data;
+  const b = manager.joinRoom('Bob', 'socket-2').data;
+  const page = pages[4].id;
+  const snapshot = () => manager.getOutcomes(host).data;
+  assert.equal((await manager.submitWork(b, page, '', 'bad')).success, false);
+  assert.equal((await manager.submitWork(a, page, 'https://a.example', 'test')).success, true);
+  manager.onSocketDisconnected('socket-1');
+  assert.equal(manager.joinRoom('', 'socket-3', a.ticket).success, true);
+  assert.equal((await manager.submitWork(a, page, 'https://b.example', 'edited')).success, true);
+  assert.equal(manager.nextStep(host).success, true);
+  const image = await uploadImageAndGetUrl(manager, a.ticket, pages[1].id);
+  assert.equal((await manager.submitWork(a, pages[1].id, image, 'image')).success, true);
+  const expected = { joinedSessions: 2, submittingSessions: 1, urlSubmissions: 2, imageSubmissions: 1 };
+  assert.deepEqual(snapshot(), expected);
+  assert.equal('outcomes' in manager.getPublicRoomSnapshot().data, false);
+  assert.equal(
+    'hasSubmitted' in manager.getStateByIdentity(a).data.participants.find((p) => p.userId === a.userId),
+    false,
+  );
+  manager.onSocketDisconnected('socket-3');
+  await manager.cleanupExpired(Date.now() + manager.getDisconnectGraceMs() + 1);
+  assert.equal(manager.getActiveRoom().participants.has(a.userId), false);
+  await manager.kickParticipant(host, b.userId);
+  assert.deepEqual(snapshot(), expected);
+  await manager.forceEndRoom(host);
+  assert.equal(manager.getOutcomes(host).success, false);
+  const next = getHostIdentity(manager.createRoom('Host', 'Next', '12345678', 'new-host'));
+  assert.deepEqual(manager.getOutcomes(next).data, {
+    joinedSessions: 0,
+    submittingSessions: 0,
+    urlSubmissions: 0,
+    imageSubmissions: 0,
+  });
+});

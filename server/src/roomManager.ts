@@ -12,6 +12,7 @@ import {
   RoomStateSync,
   SocketIdentity,
   SocketResult,
+  WorkshopOutcomes,
 } from './types';
 import {
   DISCONNECT_GRACE_MS,
@@ -164,6 +165,7 @@ export class RoomManager {
       updatedAt: now,
       pages: createDefaultMeetingPages(),
       pageContents: new Map(),
+      outcomes: { joinedSessions: 0, submittingSessions: 0, urlSubmissions: 0, imageSubmissions: 0 },
     };
 
     this.socketToIdentity.set(socketId, {
@@ -259,6 +261,7 @@ export class RoomManager {
     };
 
     room.participants.set(participant.userId, participant);
+    room.outcomes.joinedSessions += 1;
     room.updatedAt = now;
     this.socketToIdentity.set(socketId, {
       userId: participant.userId,
@@ -678,6 +681,17 @@ export class RoomManager {
       description: workDescription,
       updatedAt: now,
     };
+    // Count only accepted submissions. Distinct submitters are counted per
+    // session, not per page; edits add events, not additional submitters.
+    if (!auth.participant.hasSubmitted) {
+      auth.participant.hasSubmitted = true;
+      auth.room.outcomes.submittingSessions += 1;
+    }
+    if (submissionMode === 'image') {
+      auth.room.outcomes.imageSubmissions += 1;
+    } else {
+      auth.room.outcomes.urlSubmissions += 1;
+    }
     if (previousSubmission && previousSubmission.url !== workUrl) {
       await cleanupUploadUrls(this.assetStorage, auth.room, [previousSubmission.url]);
     }
@@ -813,6 +827,18 @@ export class RoomManager {
       success: true,
       data: { reverted: true },
     };
+  }
+
+  getOutcomes(identity: SocketIdentity): SocketResult<WorkshopOutcomes> {
+    const auth = this.authorize(identity);
+    if (!auth) {
+      return this.fail('未认证', 'NOT_AUTHENTICATED');
+    }
+    if (auth.participant.role !== 'host') {
+      return this.fail('仅主持人可导出统计', 'NOT_AUTHORIZED');
+    }
+    const { joinedSessions, submittingSessions, urlSubmissions, imageSubmissions } = auth.room.outcomes;
+    return { success: true, data: { joinedSessions, submittingSessions, urlSubmissions, imageSubmissions } };
   }
 
   getStateByIdentity(identity: SocketIdentity): SocketResult<RoomStateSync> {

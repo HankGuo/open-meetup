@@ -9,7 +9,8 @@ Open Meetup 是一个面向线下活动（工作坊、培训、分享会）的 *
 **Open Meetup** is a **LAN-first, single-room real-time interaction system for offline events** — workshops,
 training sessions and meetups where the venue network is unreliable or absent.
 
-- **Publish → check-in → interact** — event publishing, QR sign-in, live submissions and shared-screen sync
+- **Share → join → interact** — LAN address, nickname or ticket, live submissions and shared-screen sync
+- **Workshop outcomes** — hosts can save aggregate counters as CSV before closing the room
 - **LAN-first by design** — runs entirely on the local network, so it keeps working with no internet
 - **Host-controlled flow** — the host drives the pacing; participants submit from their own phones
 - **Operationally cheap** — single Node process, no cloud dependency, no per-event infra
@@ -17,7 +18,7 @@ training sessions and meetups where the venue network is unreliable or absent.
 
 > Keywords: `meetup platform` · `workshop interaction system` · `event check-in app` · `live presentation audience engagement`
 > `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool` ·
-> `live audience polling` · `event QR check-in` · `offline workshop app`
+> `live audience participation` · `nickname check-in` · `offline workshop app`
 
 ## 目录
 
@@ -51,15 +52,15 @@ training sessions and meetups where the venue network is unreliable or absent.
 **Q：现在大家都做云端 SaaS，为什么你要做 LAN-first（局域网优先）？**
 **A**：因为“物理同频”的场景不需要“云端绕路”。
 
-- **网络稳定性**：线下活动最容易崩溃的就是外网带宽。LAN-first 意味着只要现场路由器的局域网没挂，大家的协作和传图依然是毫秒级的。
-- **数据隐私**：内部培训、敏捷回顾常涉及机密数据。数据完全在主持人的电脑上，**数据绝对不离场**。
+- **网络稳定性**：线下活动最容易崩溃的就是外网带宽。在同一可互访的局域网内，核心协作与传图不依赖外网。
+- **数据隐私**：内部培训、敏捷回顾常涉及机密数据。可在本地网络运行；同房间成员可查看展示内容，打开外部链接则会访问第三方站点。
 - **消除注册阻力**：公网 SaaS 往往需要扫码或邮箱注册。我们希望参与者的体验是：输入局域网 IP -> 取个昵称 -> 马上开始互动。
 
 **Q：为什么不用 MySQL/Redis，而是把房间状态全部放在内存里？**
 **A**：为了追求极致的“部署成本”和“心智模型匹配”。
 
-- **零部署门槛**：只要有 Node.js，一行 `npm start` 就能在 3 秒内把服务跑起来。不需要配置数据库，小白也能当主持人。
-- **符合线下活动的心智**：线下的会议室，开完会白板就要被擦掉。服务一旦关闭，状态自然销毁。如果需要保留产出，可以使用“ZIP 导出”带走成果。
+- **零部署门槛**：装好依赖后，运行 `npm start` 即可构建并启动。不需要配置数据库，小白也能当主持人。
+- **符合线下活动的心智**：线下的会议室，开完会白板就要被擦掉。服务一旦关闭，状态自然销毁。ZIP 模板用于复用编排；另可在结束前导出匿名统计，两者均不包含学员提交的作品。
 
 **Q：为什么只支持“单房间（Single Active Room）”，不支持多房间并发？**
 **A**：这是产品的刻意克制（Opinionated Design）。
@@ -82,7 +83,7 @@ Open Meetup 的假想用户是**“一位正在主持活动的引导者”**，�
   - 播放态只读展示
 - `showcase`（互动页）
   - 参与者提交 `url` 或 `image`
-  - 支持可选“排名皇冠”展示（前 3 名）
+  - 支持可选“排名皇冠”展示（按入场顺序标记已提交者中的前三位，非评分）
   - 同一参与者同一页面可反复提交，后一次覆盖前一次
 
 ### 2) 身份与会话
@@ -102,6 +103,15 @@ Open Meetup 的假想用户是**“一位正在主持活动的引导者”**，�
 
 - 图片通过 HTTP 二进制上传（`POST /api/uploads/image`）
 - Socket 侧仅传作品 URL + 描述，避免 base64 大包推送
+
+### 主持人如何保留活动统计
+
+在编排页或播放页点 **结束房间** 或 **退出**，再点 **导出匿名统计 CSV**。确认下载后再结束，或取消并继续互动。导出是当时的快照，结束、超时关房或重启后不能补导。
+
+- 参与会话数不含主持人；同一身份重连不重复计数，重新注册则另算。会话不是实名人数。
+- 会话提交率 = 至少成功提交一次的参与会话数 / 参与会话总数，无人加入时留空。链接与图片按成功提交次数统计，含更新，不是最终作品数。
+- 离场、移出、断线清理或删页不扣减历史计数。服务端只为房间保留四个累计数字，为当前参与会话保存一个是否提交过的标记；不会为此另存作品。CSV 不带标题、姓名、凭证、图片、链接或描述。
+- 浏览器验收步骤见 [贡献指南](./CONTRIBUTING.md#browser-smoke-test)。
 
 ## 系统约束与边界
 
@@ -144,7 +154,7 @@ Open Meetup 的假想用户是**“一位正在主持活动的引导者”**，�
 ### 安装依赖
 
 ```bash
-npm run install:all
+npm ci
 ```
 
 ### 启动
@@ -259,6 +269,7 @@ npm start -- --host-password my-secret-1 --port 8080
 - 房间生命周期：`room:create` / `room:join` / `room:reconnect` / `room:leave` / `room:end` / `room:kick`（主持人移出参与者）
 - 主持控制：`control:start-live` / `control:return-setup` / `control:next` / `control:prev`
 - 编排相关：`pages:update` / `page:update` / `layout:import`
+- 匿名统计：`room:outcomes`（仅主持人，私有回执，不广播）
 - 互动提交：`work:submit` / `upload:revert`
 - 服务端推送：`state:sync`（不含页面内容）/ `content:update`（内容增量）/ `content:reset`（内容全量重置）/ `room:closed` / `room:kicked` / `rate:limited`
 
