@@ -44,7 +44,7 @@ function findFreePort() {
  */
 async function startServer(options = {}) {
   const { env = {}, clientDistPath = null } = options;
-  const port = await findFreePort();
+  const port = options.port ?? (await findFreePort());
 
   const childEnv = {
     ...process.env,
@@ -55,6 +55,7 @@ async function startServer(options = {}) {
     CLIENT_DIST_PATH: clientDistPath || '',
     CORS_ALLOW_ORIGIN: '',
     TRUST_PROXY: 'false',
+    ROOM_RECOVERY_DIR: '',
     ...env,
   };
 
@@ -102,11 +103,11 @@ async function startServer(options = {}) {
     throw new Error(`server did not become ready within ${READY_TIMEOUT_MS}ms:\n${logs.join('')}`);
   }
 
-  async function stop() {
+  async function stop(signal = 'SIGTERM') {
     if (exited || child.exitCode !== null) {
       return;
     }
-    child.kill('SIGTERM');
+    child.kill(signal);
     await new Promise((resolve) => {
       const timer = setTimeout(() => {
         child.kill('SIGKILL');

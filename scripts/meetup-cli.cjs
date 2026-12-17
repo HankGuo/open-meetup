@@ -267,7 +267,7 @@ async function stopCommand({ silent = false } = {}) {
   }
 }
 
-function getLanIp() {
+function getLanIp(privateOnly = false) {
   let all;
   try {
     all = os.networkInterfaces();
@@ -278,7 +278,12 @@ function getLanIp() {
   for (const name of Object.keys(all)) {
     const addresses = all[name] || [];
     for (const item of addresses) {
-      if (item && item.family === 'IPv4' && !item.internal) {
+      if (
+        item &&
+        item.family === 'IPv4' &&
+        !item.internal &&
+        (!privateOnly || /^(10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|169\.254\.)/.test(item.address))
+      ) {
         return item.address;
       }
     }
@@ -347,6 +352,10 @@ async function startProdCommand(options) {
       PORT: options.clientPort,
       HOST_PASSWORD: hostPassword,
       CLIENT_DIST_PATH: CLIENT_DIST_DIR,
+      ROOM_RECOVERY_DIR:
+        process.env.ROOM_RECOVERY_DIR === 'off'
+          ? ''
+          : process.env.ROOM_RECOVERY_DIR || path.join(os.homedir(), '.open-meetup'),
     },
     SERVER_LOG_FILE,
   );
@@ -364,7 +373,7 @@ async function startProdCommand(options) {
     clientPort: Number(options.clientPort),
   });
 
-  const lanIp = getLanIp();
+  const lanIp = getLanIp(process.env.ROOM_RECOVERY_DIR !== 'off');
   const shareUrl = `http://${lanIp}:${options.clientPort}`;
 
   console.log('Open Meetup 已启动（生产模式，单端口）。');

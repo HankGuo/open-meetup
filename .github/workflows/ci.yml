@@ -11,7 +11,7 @@ concurrency:
 
 jobs:
   build-and-test:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -32,6 +32,12 @@ jobs:
         # (domain layer plus the HTTP and Socket.IO layers) and the client
         # suite.
         run: npm test
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Field Lab browser and crash recovery
+        run: npm run test:e2e
 
       - name: Lint
         run: npm run lint

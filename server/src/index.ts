@@ -1,5 +1,5 @@
 import express, { Request } from 'express';
-import http from 'http';
+import http, { IncomingMessage } from 'http';
 import os from 'os';
 import path from 'path';
 import { Server } from 'socket.io';
@@ -18,6 +18,7 @@ import {
 } from './config';
 import { isRateLimitedByWindow, RateLimitWindow } from './rateLimit';
 import { createAssetStorage } from './assetStorage';
+import { LocalRoomRecovery } from './roomRecovery';
 
 const PORT = Number(process.env.PORT) || 3001;
 const HOST = process.env.HOST || '0.0.0.0';
@@ -29,11 +30,40 @@ const TRUST_PROXY = parseTrustProxySetting(process.env.TRUST_PROXY);
 const IS_SELF_HOSTED = Boolean(process.env.CLIENT_DIST_PATH);
 const CORS_ALLOW_ORIGIN = resolveCorsOriginSetting(process.env.CORS_ALLOW_ORIGIN, IS_SELF_HOSTED);
 
+const recoveryPath = process.env.ROOM_RECOVERY_DIR?.trim();
+if (recoveryPath && (!IS_SELF_HOSTED || TRUST_PROXY)) {
+  throw new Error('Room recovery requires an unproxied, single-port LAN deployment.');
+}
+function isPrivateRoomAddress(address: string): boolean {
+  if (address === '::1') return true;
+  const v4 = address.replace(/^::ffff:/, '');
+  return /^(127\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.|192\.168\.|169\.254\.)/.test(v4);
+}
+const localHosts = new Set([
+  'localhost',
+  '127.0.0.1',
+  '[::1]',
+  ...getLanIPv4Addresses().filter(isPrivateRoomAddress),
+]);
+function isLocalRoomRequest(req: IncomingMessage): boolean {
+  if (!recoveryPath) return true;
+  const authority = req.headers.host?.toLowerCase() ?? '';
+  const host = authority.replace(/:\d+$/, '');
+  return (
+    isPrivateRoomAddress(req.socket.remoteAddress ?? '') &&
+    localHosts.has(host) &&
+    (req.headers.origin == null || req.headers.origin === `http://${authority}`)
+  );
+}
+
 const app = express();
 app.set('trust proxy', TRUST_PROXY);
 const server = http.createServer(app);
 
 const io = new Server(server, {
+  allowRequest(req, callback) {
+    callback(null, isLocalRoomRequest(req));
+  },
   cors: {
     origin: CORS_ALLOW_ORIGIN,
     methods: ['GET', 'POST'],
@@ -44,6 +74,13 @@ const io = new Server(server, {
 });
 
 app.disable('x-powered-by');
+app.use((req, res, next) => {
+  if (!isLocalRoomRequest(req)) {
+    res.status(403).json({ error: 'This room is only available on the trusted local network.' });
+    return;
+  }
+  next();
+});
 
 // 基础安全响应头：全局 nosniff + 禁止被第三方页面 iframe 嵌套
 app.use((_req, res, next) => {
@@ -133,7 +170,13 @@ app.post(
 );
 
 const assetStorage = createAssetStorage();
-const roomManager = new RoomManager(undefined, assetStorage);
+const recovery = recoveryPath ? new LocalRoomRecovery(path.resolve(recoveryPath)) : undefined;
+if (recovery?.discardedRoomId) {
+  void assetStorage.deleteRoom(recovery.discardedRoomId).catch(() => {
+    console.error('[Recovery] Expired room assets could not be removed.');
+  });
+}
+const roomManager = new RoomManager(recovery, assetStorage);
 registerHandlers(io, roomManager);
 const ticketCheckRateState = new Map<string, RateLimitWindow>();
 const imageUploadRateState = new Map<string, RateLimitWindow>();
@@ -192,14 +235,14 @@ app.post(
 app.get('/uploads/:roomId/:fileName', async (req, res) => {
   const roomId = sanitizeUploadRoomId(req.params.roomId);
   const fileName = sanitizeUploadFileName(req.params.fileName);
-  if (!roomId || !fileName) {
+  if (!roomId || !fileName || (recovery && roomManager.getActiveRoom()?.id !== roomId)) {
     res.status(404).json({ error: 'Asset not found' });
     return;
   }
 
   try {
     const asset = await assetStorage.getObject(roomId, fileName);
-    if (!asset) {
+    if (!asset || (recovery && roomManager.getActiveRoom()?.id !== roomId)) {
       res.status(404).json({ error: 'Asset not found' });
       return;
     }
@@ -213,7 +256,7 @@ app.get('/uploads/:roomId/:fileName', async (req, res) => {
     if (asset.contentType === 'image/svg+xml') {
       res.setHeader('Content-Disposition', 'attachment');
     }
-    res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+    res.setHeader('Cache-Control', recovery ? 'private, no-store' : 'public, max-age=31536000, immutable');
     res.send(asset.buffer);
   } catch (error) {
     console.error('[HTTP] failed to load uploaded asset', error);
@@ -353,8 +396,8 @@ async function shutdown(signal: string) {
   console.log(`[Server] Received ${signal}, shutting down...`);
 
   try {
-    // 有活动房间时主动告知所有客户端，避免参与者停在"幽灵房间"里
-    if (roomManager.getActiveRoom()) {
+    // In memory-only mode the room is gone. Recovery mode keeps browser credentials for reconnection.
+    if (!recovery && roomManager.getActiveRoom()) {
       emitRoomClosed(io, 'SERVER_SHUTDOWN');
       clearActiveRoomChannel(io);
     }

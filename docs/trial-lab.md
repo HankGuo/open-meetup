@@ -17,10 +17,17 @@
 - 补位是尽力分配，不保证所有缺口都能填满。优先照顾有效任务较少的作品，选未体验过同一作品且负载低的在线者。每人总任务不超过 k + 1。不会把已交反馈对应的复验转给别人。
 - 总缺口 = n × k − 已收初测。首测卡住 − 原体验者复验通过 = 仍未证实解决，含未改、未验、复验仍失败、提前离场。不能当作正式验收通过率。展位号用于定位，别将数字汇总当成无法反推身份的匿名数据。
 - 短时掉线可凭 Ticket 在宽限期内恢复。永久离开、被移出或超时清理后，不再保留其展位文本和本人所写评语。已发放展位的计数保留，退出不缩减分母；结束后冻结汇总。小组和现场位置可能让人推断身份；服务端进程持有明文，仅适合可信局域网与非敏感样例。
-- 只有一个活动房间。一轮工坊期间不同时开放进度检查、同题再投或返回编排。进入新一轮需要主持人确认清除上一轮。关房或重启后不恢复。无云端任务、账号校验、自动埋点或自动打开外链。
+- 只有一个活动房间。一轮工坊期间不同时开放进度检查、同题再投或返回编排。进入新一轮需要主持人确认清除上一轮。主动关房后不恢复；意外退出或重启可按下文恢复。无云端任务、账号校验、自动埋点或自动打开外链。
+
+## 重启恢复与保留
+
+- 默认 `npm start` 使用当前用户目录中的 `~/.open-meetup`。在同一台电脑、同一目录和同一访问地址重新启动，已提交的房间及互测状态会恢复。原浏览器会尝试重连；也可用原 Ticket 重进。新启动打印的主持人口令只能创建新房，不能接管恢复中的房间。
+- 已恢复的房间中，主持人和参与者从离线状态重新接入；默认在 5 分钟内重连，主持人超时会结束房间。超过 8 小时未保存的快照在下次启动时清理；运行期间主动关房会删除快照。机器关机时不会自动删除文件。未提交草稿不会恢复。已导出的文件由下载者管理；此功能不是归档、跨机器灾备或零数据丢失保证。
+- 恢复文件已认证加密，密钥和快照保存在同一私有目录中；不要复制或分享整个目录，能读取密钥的同一系统账号仍能解密。如果快照损坏或缺失原密钥，启动会报错，保留文件供管理员处理，不会把旧房间误认作新房间。
+- 仅适合单进程、未代理的可信局域网，仅接受本机环回或 IPv4 私网/链路本地地址，打开终端打印的私网 IP 地址；不支持公网、反代、几个进程共用同一目录。局域网传输仍是 HTTP，不输入敏感信息；上传附件不是加密快照的一部分。用 `ROOM_RECOVERY_DIR=off npm start` 可退出恢复模式；该选项不会删除已有快照。
 
 ## Verify
 
-Run `npm ci`, `npm test`, `npm run lint` and `npm run format`. With Playwright and Chromium available, run `node scripts/smoke-lab.cjs` (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the built app on loopback and uses one host and three independent mobile browser contexts. The separate real Socket.IO test exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
+Run `npm ci`, `npm test`, `npm run lint` and `npm run format`. With Playwright and Chromium available, run `node scripts/smoke-lab.cjs` (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the built app on loopback and uses one host and three independent mobile browser contexts. It also kills and restarts the actual server during remediation, then verifies the original tester can complete the pending retest. The separate real Socket.IO test exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
 
 Related designs: [FeedbackFruits peer allocation](https://help.feedbackfruits.com/hc/en-us/articles/37317127429010-Peer-Review-For-Teachers-Setting-up-NEW-UI), [Canvas late allocations](https://community.instructure.com/en/instructure/kb/articles/660698-unknown), [Maze task outcomes](https://help.maze.co/articles/6580904349-prototype-test-understanding-your-prototype-test-results). This implementation focuses on in-room remediation rather than LMS grades or instrumented click-path analysis.

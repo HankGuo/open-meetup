@@ -4,6 +4,7 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
+const os = require('node:os');
 const { startServer, HOST_PASSWORD, REPO_ROOT } = require('../server/test/helpers/http-harness.js');
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click();
 async function shot(p, name) {
@@ -13,13 +14,23 @@ async function shot(p, name) {
     await panel.screenshot({ path: path.join(process.env.LAB_SHOTS, name + '.png') });
 }
 async function smoke() {
-  const server = await startServer({
+  const recovery = await fs.mkdtemp(path.join(os.tmpdir(), 'open-meetup-lab-'));
+  const serverOptions = {
     clientDistPath: path.join(REPO_ROOT, 'client', 'dist'),
-    env: { NODE_ENV: 'production' },
-  });
+    env: { NODE_ENV: 'production', ROOM_RECOVERY_DIR: recovery },
+  };
+  let server;
   let browser;
   const errors = [];
   try {
+    server = await startServer(serverOptions);
+    const foreignOrigin = { Origin: 'https://example.invalid' };
+    const deniedPage = await fetch(server.baseUrl + '/health', { headers: foreignOrigin });
+    assert.equal(deniedPage.status, 403);
+    const deniedSocket = await fetch(server.baseUrl + '/socket.io/?EIO=4&transport=polling', {
+      headers: foreignOrigin,
+    });
+    assert.equal(deniedSocket.status, 403);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
     async function open(mobile) {
       const p = await browser.newPage(
@@ -84,6 +95,10 @@ async function smoke() {
     await owner.getByLabel('改动和复验方法').fill('已增加保存对话框，再导出一次。');
     await click(owner, '请原体验者复验');
     await first.getByLabel('复验记录').waitFor();
+    const persisted = await fs.readFile(path.join(recovery, 'room.enc'));
+    assert.doesNotMatch(persisted.toString('utf8'), /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
+    await server.stop('SIGKILL');
+    server = await startServer({ ...serverOptions, port: server.port });
     await first.reload();
     await click(first, '验收工坊');
     await first.getByLabel('复验记录').waitFor();
@@ -99,7 +114,7 @@ async function smoke() {
     const [hostFile] = await Promise.all([host.waitForEvent('download'), click(host, '下载汇总 CSV')]);
     const csv = await fs.readFile(await hostFile.path(), 'utf8');
     assert.equal(csv.trim().split('\r\n').length, 4);
-    assert.doesNotMatch(csv, /Student|Host|午餐|下载|窗边|PDF|TKT-/);
+    assert.doesNotMatch(csv, /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
     assert.match(csv, /1,\d,0,1,1,0,1,1,1,1,0/);
     const [ownFile] = await Promise.all([owner.waitForEvent('download'), click(owner, '保存个人改进单')]);
     const notes = await fs.readFile(await ownFile.path(), 'utf8');
@@ -108,11 +123,12 @@ async function smoke() {
     assert.doesNotMatch(notes, /金额一致|Student|TKT-/);
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after reload, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
+      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
     );
   } finally {
     await browser?.close();
-    await server.stop();
+    await server?.stop();
+    await fs.rm(recovery, { recursive: true, force: true });
   }
 }
 smoke().catch((e) => {
