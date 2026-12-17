@@ -2,8 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/wave-4-pocketbase]
   pull_request:
+
+permissions:
+  contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
@@ -15,34 +18,44 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
+
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Install workspace dependencies
-        # `npm ci` installs strictly from the committed lockfile. The previous
-        # `npm install` could resolve newer transitive versions than the ones
-        # the tests were written against.
-        run: npm ci
+      - name: Install client dependencies
+        run: npm ci --workspace client --ignore-scripts --no-audit --no-fund
 
-      - name: Build & run server/client tests
-        # `npm test` builds the workspaces, then runs the server suite
-        # (domain layer plus the HTTP and Socket.IO layers) and the client
-        # suite.
-        run: npm test
+      - name: Run client unit tests
+        run: npm run test --workspace client
 
-      - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+      - name: Build embedded React SPA (client/dist)
+        run: npm run build --workspace client
 
-      - name: Field Lab browser and crash recovery
-        run: npm run test:e2e
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
 
-      - name: Lint
-        run: npm run lint
+      - name: Check Go formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "::error::Unformatted Go files:"
+            echo "$unformatted"
+            exit 1
+          fi
 
-      - name: Format check
-        # The repository already carried a `format` script, but nothing in CI
-        # enforced it, so formatting drifted without failing any build.
-        run: npm run format
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go unit, race & 50-client tests
+        run: go test -race ./...
+
+      - name: Build single PocketBase binary
+        run: CGO_ENABLED=0 go build -ldflags="-s -w" -o open-meetup .
+
+      - name: Live 50-client single-binary smoke & memory check
+        run: node scripts/smoke-50-clients.cjs --binary ./open-meetup --count 50

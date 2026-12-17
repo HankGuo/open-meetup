@@ -20,8 +20,10 @@ training sessions and meetups where the venue network is unreliable or absent.
 - **Workshop outcomes** — hosts can save aggregate counters as CSV before closing the room
 - **LAN-first by design** — runs entirely on the local network, so it keeps working with no internet
 - **Host-controlled flow** — the host drives the pacing; participants submit from their own phones
-- **Operationally cheap** — single Node process, no cloud dependency, no per-event infra
-- **Stack** — TypeScript · React · Socket.IO · Node.js · ESLint · Husky · CI
+- **Single-binary deployment (Wave 4 / PocketBase Go)** — compiles React SPA (`go:embed`) + SQLite persistence + Realtime SSE into **one executable** (`./open-meetup serve`), zero Node.js/Redis runtime needed. [Migration & single-binary guide](./docs/pocketbase-migration.md).
+- **Optional BYOK AI clustering + silent offline fallback** — `CoCreateAggregator` supports streaming OpenAI-compatible `/v1/chat/completions` and degrades silently to deterministic local offline grouping when unconfigured or offline.
+- **One-click Co-Creation Outcome Report** — export complete workshop reports as Markdown (`GET /api/rooms/{code}/report.md`) or 100% self-contained single-file HTML (`GET /api/rooms/{code}/report.html`).
+- **Stack** — Go · PocketBase (SQLite + Realtime SSE) · React · TypeScript · Vitest · Go Race Tests
 
 > Keywords: `meetup platform` · `workshop interaction system` · `event check-in app` · `live presentation audience engagement`
 > `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool` ·
@@ -164,7 +166,22 @@ Open Meetup 的假想用户是**“一位正在主持活动的引导者”**，�
 
 ## 快速开始
 
-### 环境要求
+### 单二进制极速启动（PocketBase Go，推荐）
+
+仅需构建一次即可产出零运行时依赖的单可执行文件（内嵌 React 前端 + SQLite 自动恢复 + Realtime SSE）：
+
+```bash
+npm install --workspace client --ignore-scripts
+npm run build --workspace client
+go build -o open-meetup .
+./open-meetup serve --http=0.0.0.0:8080 --host-password=my-secret-1
+```
+
+更多单二进制参数、可选 BYOK AI 流式聚类（离线自动降级）及 Markdown / 独立 HTML 成果报告导出说明，详见 [docs/pocketbase-migration.md](./docs/pocketbase-migration.md)。
+
+### 传统 Node.js 开发启动（保留兼容）
+
+#### 环境要求
 
 - Node.js 20+
 - npm 10+

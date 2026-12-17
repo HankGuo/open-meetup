@@ -38,3 +38,5 @@ server/test/__tmp-security__/
 .open-meetup.pid
 .logs/
 server/uploads/
+pb_data/
+/open-meetup

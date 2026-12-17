@@ -209,7 +209,7 @@ export function Lobby() {
             </div>
 
             <p className="mt-5 text-center text-xs text-[var(--text-soft)]">
-              实时协作房间 · Powered by Socket.IO
+              实时协作房间 · PocketBase Go Single-Binary · LAN-first
             </p>
           </div>
         </div>

@@ -47,6 +47,7 @@ export interface User {
 }
 
 export interface RoomState {
+  roomCode: string;
   title: string;
   participants: User[];
   hostId: string;
@@ -123,4 +124,40 @@ export interface CheckInRound {
   ready: number;
   moreTime: number;
   help: number;
+}
+
+export interface CoCreateConfigStatus {
+  configured: boolean;
+  baseUrl: string;
+  model: string;
+  hasApiKey: boolean;
+}
+
+export interface CoCreateSubmissionItem {
+  pageId: string;
+  pageTitle: string;
+  userName: string;
+  url: string;
+  description: string;
+  updatedAt: number;
+}
+
+export interface CoCreateCluster {
+  title: string;
+  keywords: string[];
+  summary: string;
+  count: number;
+  items: CoCreateSubmissionItem[];
+}
+
+export interface CoCreateSummary {
+  mode: 'llm_streaming' | 'offline_fallback';
+  model?: string;
+  fallbackReason?: string;
+  generatedAt: number;
+  totalSubmissions: number;
+  summary: string;
+  highlights: string[];
+  tags: Array<{ tag: string; count: number }>;
+  clusters: CoCreateCluster[];
 }

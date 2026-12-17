@@ -1,12 +1,22 @@
 import { TrialLab } from '../components/TrialLab';
 import { PeerLauncher } from '../components/PeerInstruction';
+import { CoCreateReportDialog, downloadCoCreateReport } from '../components/CoCreateReportDialog';
 import { useEffect, useState } from 'react';
 import { useMeeting } from '../context/MeetingContext';
 import { MeetingStage } from '../components/MeetingStage';
 import { CheckInExportButton, HostCheckIn } from '../components/WorkshopCheckIn';
 import { HostControls } from '../components/HostControls';
 import { HostSetupBoard } from '../components/HostSetupBoard';
-import { ArrowLeftCircle, CheckCircle2, Copy, ListChecks, LogOut, Ticket, XCircle } from 'lucide-react';
+import {
+  ArrowLeftCircle,
+  CheckCircle2,
+  Copy,
+  FileText,
+  ListChecks,
+  LogOut,
+  Ticket,
+  XCircle,
+} from 'lucide-react';
 import { STORAGE_KEYS } from '../context/storage';
 import { downloadOutcomes } from '../utils/outcomes';
 
@@ -21,6 +31,7 @@ export function HostPage() {
     pages,
     currentStep,
     myTicket,
+    roomCode,
     title,
   } = useMeeting();
   const [setupFocusPageId, setSetupFocusPageId] = useState<string | null>(null);
@@ -32,6 +43,7 @@ export function HostPage() {
   const [exportingCheckIn, setExportingCheckIn] = useState(false);
   const [exportMessage, setExportMessage] = useState('');
   const [checkInVisible, setCheckInVisible] = useState(false);
+  const [reportVisible, setReportVisible] = useState(false);
   const [endingRoom, setEndingRoom] = useState(false);
   const shareAddress = typeof window !== 'undefined' ? window.location.origin : '';
 
@@ -75,6 +87,24 @@ export function HostPage() {
       setExportMessage('已发起下载，请确认文件已保存后再结束。');
     } catch {
       setExportMessage('导出失败，请检查浏览器下载设置后重试。');
+    } finally {
+      setExporting(false);
+    }
+  }
+
+  async function handleExportReport(format: 'md' | 'html') {
+    if (exporting || exportingCheckIn || endingRoom) return;
+    setExporting(true);
+    setExportMessage('');
+    try {
+      await downloadCoCreateReport(roomCode || 'current', format, myTicket);
+      setExportMessage(
+        format === 'html'
+          ? '已下载独立单文件 HTML 共创报告，请确认保存后再结束。'
+          : '已下载 Markdown 共创报告，请确认保存后再结束。',
+      );
+    } catch {
+      setExportMessage('导出共创报告失败，请确认连接后重试。');
     } finally {
       setExporting(false);
     }
@@ -159,6 +189,15 @@ export function HostPage() {
       {liveTicket}
       <button
         type="button"
+        onClick={() => setReportVisible(true)}
+        className="stage-action-btn min-h-11"
+        aria-label="共创报告与聚类"
+        title="共创报告与聚类"
+      >
+        <FileText className="h-4 w-4" />
+      </button>
+      <button
+        type="button"
         onClick={() => setCheckInVisible(true)}
         className="stage-action-btn min-h-11"
         aria-label="进度检查"
@@ -226,6 +265,7 @@ export function HostPage() {
 
       {phase === 'live' ? <HostControls /> : null}
       {phase === 'live' && checkInVisible && <HostCheckIn onDismiss={() => setCheckInVisible(false)} />}
+      {reportVisible && <CoCreateReportDialog onDismiss={() => setReportVisible(false)} />}
 
       {showTicketReminder ? (
         <div className="dialog-overlay fixed inset-0 z-[70] flex items-center justify-center p-4">
@@ -287,6 +327,24 @@ export function HostPage() {
               <p className="mt-2 text-xs text-[var(--text-soft)]">
                 按参与会话统计，含提前离场；不含姓名、链接或作品。导出不会结束房间。
               </p>
+              <div className="mt-2 grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  className="btn-base btn-secondary text-xs"
+                  disabled={!isConnected || exporting || exportingCheckIn || endingRoom}
+                  onClick={() => void handleExportReport('md')}
+                >
+                  导出共创报告 (MD)
+                </button>
+                <button
+                  type="button"
+                  className="btn-base btn-secondary text-xs"
+                  disabled={!isConnected || exporting || exportingCheckIn || endingRoom}
+                  onClick={() => void handleExportReport('html')}
+                >
+                  导出共创报告 (HTML)
+                </button>
+              </div>
               <div className="mt-2">
                 <CheckInExportButton disabled={endingRoom || exporting} onBusyChange={setExportingCheckIn} />
               </div>

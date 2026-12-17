@@ -10,6 +10,8 @@ Open Meetup 是一个面向线下同场域活动的 LAN-first 单房间互动演
 
 它的核心目标是：在不增加部署复杂度的前提下，把传统静态播放流程升级为可实时互动的演示体验。
 
+> 📌 **Wave 4 单二进制架构更新**：后端已升级至 **PocketBase Go Framework 单二进制模式**（`go:embed` 内嵌 React 前端 + SQLite 重启自动恢复 + 原生 SSE 实时同步），新增可选 BYOK 流式共创聚类（断网自动静默降级至本地离线聚类）及一键 Markdown / 独立单文件 HTML 成果报告导出。详见 [PocketBase 单二进制指南](./docs/pocketbase-migration.md)。
+>
 > 📌 **2.1.0 近期更新**：生产模式一键启动（自动构建 + 单端口托管）、模板库与合并/替换双模式导入、上传魔数校验与 XSS 加固、口令爆破锁定、主持人移出参与者、页面内容增量同步、优雅停机。详见 [CHANGELOG](./CHANGELOG.md) 与[完整文档](./README.md)。
 
 ## 产品定位

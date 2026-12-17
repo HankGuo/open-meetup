@@ -39,6 +39,8 @@ interface SocketError {
 type SocketResponse<T> = { success: true; data: T } | { success: false; error: SocketError };
 
 interface RoomSyncData {
+  roomId?: string;
+  roomCode?: string;
   title: string;
   participants: User[];
   hostId: string;
@@ -95,6 +97,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   const [answeredPeer, setAnsweredPeer] = useState<string | null>(null);
   const [openCheckInRound, setOpenCheckInRound] = useState<number | null>(null);
   const [answeredCheckInRound, setAnsweredCheckInRound] = useState<number | null>(null);
+  const [roomCode, setRoomCode] = useState('');
   const [title, setTitle] = useState('');
   const [participants, setParticipants] = useState<User[]>([]);
   const [hostId, setHostId] = useState('');
@@ -111,6 +114,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   }, []);
 
   const resetRoomState = useCallback(() => {
+    setRoomCode('');
     setTitle('');
     setOpenCheckInRound(null);
     setLab(null);
@@ -128,18 +132,24 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
 
   const clearSession = useCallback(() => {
     sessionRef.current = null;
+    socket.setAuth(null);
     setMyUserId('');
     setMyTicket('');
     setIsReconnecting(false);
-  }, []);
+  }, [socket]);
 
-  const persistSession = useCallback((credentials: SessionCredentials) => {
-    sessionRef.current = credentials;
-    setMyUserId(credentials.userId);
-  }, []);
+  const persistSession = useCallback(
+    (credentials: SessionCredentials) => {
+      sessionRef.current = credentials;
+      socket.setAuth(credentials);
+      setMyUserId(credentials.userId);
+    },
+    [socket],
+  );
 
   const applySyncData = useCallback(
     (data: RoomSyncData) => {
+      setRoomCode(data.roomCode || '');
       setTitle(data.title);
       setOpenCheckInRound(data.openCheckInRound);
       setLab(data.lab);
@@ -630,6 +640,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   }, [isConnected, reconnectWithSession]);
 
   const value: MeetingContextType = {
+    roomCode,
     title,
     participants,
     hostId,
