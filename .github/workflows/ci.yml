@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/wave-4-pocketbase]
+    branches: [main]
   pull_request:
 
 permissions:
