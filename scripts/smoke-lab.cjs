@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const { pathToFileURL } = require('node:url');
 const { spawn } = require('node:child_process');
 const legacy = require('../server/test/helpers/http-harness.js');
 const { HOST_PASSWORD, REPO_ROOT } = legacy;
@@ -188,6 +189,25 @@ async function smoke() {
     assert.equal(csv.trim().split('\r\n').length, 4);
     assert.doesNotMatch(csv, /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
     assert.match(csv, /1,\d,0,1,1,0,1,1,1,1,0/);
+    assert.equal(await owner.getByRole('button', { name: '下载离线交接报告' }).count(), 0);
+    const [debrief] = await Promise.all([host.waitForEvent('download'), click(host, '下载离线交接报告')]);
+    const file = path.join(recovery, 'debrief.html');
+    await debrief.saveAs(file);
+    const debriefHtml = await fs.readFile(file, 'utf8');
+    assert.doesNotMatch(debriefHtml, /按了导出却没有 PDF|PDF 下载完成|Student0|窗边|TKT-/);
+    // A fresh offline browser opens the downloaded file, not the app's still running server.
+    const offline = await browser.newContext({ offline: true });
+    const reportPage = await offline.newPage();
+    const offlineRequests = [];
+    reportPage.on('request', (req) => {
+      if (/^https?:/.test(req.url())) offlineRequests.push(req.url());
+    });
+    await reportPage.goto(pathToFileURL(file).href);
+    await reportPage.getByRole('heading', { name: '下一场先做什么' }).waitFor();
+    assert.match(await reportPage.getByRole('row', { name: '已收到初测 3' }).innerText(), /3/);
+    assert.match(await reportPage.getByRole('row', { name: '原体验者复验已报告通过 1' }).innerText(), /1/);
+    assert.deepEqual(offlineRequests, []);
+    await offline.close();
     const [ownFile] = await Promise.all([owner.waitForEvent('download'), click(owner, '保存个人改进单')]);
     const notes = await fs.readFile(await ownFile.path(), 'utf8');
     assert.match(notes, /按了导出却没有 PDF/);
@@ -196,7 +216,7 @@ async function smoke() {
     assert.deepEqual(errors, []);
     console.log(
       (nativeBinary ? '[PocketBase Go binary] ' : '[legacy Node runtime] ') +
-        'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
+        'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV, offline aggregate HTML and personal text exports, 0 external HTTP, 0 page errors.',
     );
   } finally {
     await browser?.close();

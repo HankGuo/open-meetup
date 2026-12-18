@@ -3,7 +3,7 @@ import { ClipboardCheck, ArrowRight, Check, X } from 'lucide-react';
 import type { LabView, Mission, Receipt } from '../../../server/src/labProtocol';
 import { request } from '../checkIn';
 import { useMeeting } from '../context/MeetingContext';
-import { coverageSummary, labCsv, ownReport } from '../lab';
+import { coverageSummary, labCsv, labDebriefHtml, ownReport } from '../lab';
 import { downloadCsv } from '../utils/outcomes';
 import './trial-lab.css';
 
@@ -307,20 +307,39 @@ function Facilitator({ view, send, busy }: Panel) {
             </button>
           )}
           {stage === 'closed' && (
-            <button
-              type="button"
-              className="primary"
-              onClick={() => {
-                try {
-                  downloadCsv(labCsv(view), 'lab');
-                  setMessage('已请求下载，请检查文件。');
-                } catch {
-                  setMessage('导出失败，请重试。');
-                }
-              }}
-            >
-              下载汇总 CSV
-            </button>
+            <>
+              <button
+                type="button"
+                className="primary"
+                onClick={() => {
+                  try {
+                    saveLabFile(
+                      labDebriefHtml(view),
+                      'open-meetup-debrief-' + view.round + '.html',
+                      'text/html',
+                    );
+                    setMessage('已请求下载离线报告，请检查文件。');
+                  } catch {
+                    setMessage('导出失败，请重试。');
+                  }
+                }}
+              >
+                下载离线交接报告
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  try {
+                    downloadCsv(labCsv(view), 'lab');
+                    setMessage('已请求下载，请检查文件。');
+                  } catch {
+                    setMessage('导出失败，请重试。');
+                  }
+                }}
+              >
+                下载汇总 CSV
+              </button>
+            </>
           )}
         </div>
       )}
@@ -495,14 +514,22 @@ function Issue({ item, view, busy, send }: Panel & { item: Receipt }) {
     </article>
   );
 }
-function saveOwn(view: LabView) {
+function saveLabFile(text: string, filename: string, mime: string) {
   const link = document.createElement('a');
-  link.href = URL.createObjectURL(new Blob([ownReport(view)], { type: 'text/plain;charset=utf-8' }));
-  link.download = 'meetup-' + tag(view.own!.number) + '-notes.txt';
+  const url = URL.createObjectURL(new Blob([text], { type: mime + ';charset=utf-8' }));
+  link.href = url;
+  link.download = filename;
   document.body.appendChild(link);
-  link.click();
-  link.remove();
-  setTimeout(() => URL.revokeObjectURL(link.href), 5000);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+  }
+}
+
+function saveOwn(view: LabView) {
+  saveLabFile(ownReport(view), 'meetup-' + tag(view.own!.number) + '-notes.txt', 'text/plain');
 }
 function Participant({ view, busy, send }: Panel) {
   const { stage, own, work = [], inbox = [] } = view;
