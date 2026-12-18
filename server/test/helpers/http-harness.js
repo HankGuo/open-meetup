@@ -198,6 +198,7 @@ function parseUploadRoomId(uploadUrl) {
 }
 
 module.exports = {
+  findFreePort,
   HOST_PASSWORD,
   REPO_ROOT,
   SERVER_ENTRY,

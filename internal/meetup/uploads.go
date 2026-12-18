@@ -72,7 +72,39 @@ func (s *AssetStorage) PutObject(roomID, fileName string, data []byte) error {
 	if err := os.MkdirAll(roomDir, 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, data, 0o640)
+	// Stage in the same directory. An upload is visible to the room only
+	// after its bytes are written, flushed and atomically renamed.
+	tmp, err := os.CreateTemp(roomDir, ".upload-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err = tmp.Write(data); err == nil {
+		err = tmp.Sync()
+	}
+	if closeErr := tmp.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filePath)
+}
+
+// HasObject verifies a submission can reference a complete stored image.
+func (s *AssetStorage) HasObject(roomID, fileName string) (bool, error) {
+	_, path, ok := s.resolveSafePath(roomID, fileName)
+	if !ok {
+		return false, nil
+	}
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular() && info.Size() > 0, nil
 }
 
 func (s *AssetStorage) GetObject(roomID, fileName string) (*StoredAsset, error) {

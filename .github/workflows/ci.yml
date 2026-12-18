@@ -25,8 +25,8 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Install client dependencies
-        run: npm ci --workspace client --ignore-scripts --no-audit --no-fund
+      - name: Install locked frontend and browser test dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
       - name: Run client unit tests
         run: npm run test --workspace client
@@ -49,13 +49,21 @@ jobs:
           fi
 
       - name: Go vet
-        run: go vet ./...
+        run: go vet . ./internal/...
 
       - name: Go unit, race & 50-client tests
-        run: go test -race ./...
+        run: go test -race . ./internal/...
 
       - name: Build single PocketBase binary
         run: CGO_ENABLED=0 go build -ldflags="-s -w" -o open-meetup .
 
       - name: Live 50-client single-binary smoke & memory check
         run: node scripts/smoke-50-clients.cjs --binary ./open-meetup --count 50
+
+      - name: Install only Chromium
+        run: npx --no-install playwright install chromium --with-deps
+
+      - name: Verify native Field Lab in four real browser contexts
+        env:
+          OPEN_MEETUP_BINARY: ./open-meetup
+        run: node scripts/smoke-lab.cjs

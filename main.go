@@ -1,6 +1,9 @@
 package main
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -35,6 +38,14 @@ func main() {
 		if trimmed := strings.TrimSpace(hostPasswordFlag); trimmed != "" {
 			cfg.HostPassword = trimmed
 			cfg.IsHostPasswordDefault = false
+		} else if cmd.Name() == "serve" && cfg.IsHostPasswordDefault {
+			generated, err := newHostPassword()
+			if err != nil {
+				return fmt.Errorf("generate host password: %w", err)
+			}
+			cfg.HostPassword = generated
+			cfg.IsHostPasswordDefault = false
+			fmt.Fprintf(cmd.OutOrStdout(), "Host creation passcode (keep local): %s\n", cfg.HostPassword)
 		}
 		return nil
 	}
@@ -51,4 +62,13 @@ func defaultDataDir() string {
 		return custom
 	}
 	return "./pb_data"
+}
+
+// A generated passcode only authorizes creation; persisted room tickets still control reconnection.
+func newHostPassword() (string, error) {
+	var random [16]byte
+	if _, err := rand.Read(random[:]); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(random[:]), nil
 }

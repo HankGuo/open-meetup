@@ -38,21 +38,22 @@ const (
 type ErrorCode string
 
 const (
-	ErrBadRequest       ErrorCode = "BAD_REQUEST"
-	ErrInvalidTicket    ErrorCode = "INVALID_TICKET"
-	ErrInvalidPassword  ErrorCode = "INVALID_PASSWORD"
-	ErrRoomExists       ErrorCode = "ROOM_EXISTS"
-	ErrRoomNotFound     ErrorCode = "ROOM_NOT_FOUND"
-	ErrRoomClosed       ErrorCode = "ROOM_CLOSED"
-	ErrRoomFull         ErrorCode = "ROOM_FULL"
-	ErrNotAuthenticated ErrorCode = "NOT_AUTHENTICATED"
-	ErrNotAuthorized    ErrorCode = "NOT_AUTHORIZED"
-	ErrSessionExpired   ErrorCode = "SESSION_EXPIRED"
-	ErrRoomNotActive    ErrorCode = "ROOM_NOT_ACTIVE"
-	ErrUserNotFound     ErrorCode = "USER_NOT_FOUND"
-	ErrSessionActive    ErrorCode = "SESSION_ACTIVE"
-	ErrRateLimited      ErrorCode = "RATE_LIMITED"
-	ErrInternal         ErrorCode = "INTERNAL_ERROR"
+	ErrBadRequest         ErrorCode = "BAD_REQUEST"
+	ErrInvalidTicket      ErrorCode = "INVALID_TICKET"
+	ErrInvalidPassword    ErrorCode = "INVALID_PASSWORD"
+	ErrRoomExists         ErrorCode = "ROOM_EXISTS"
+	ErrRoomNotFound       ErrorCode = "ROOM_NOT_FOUND"
+	ErrRoomClosed         ErrorCode = "ROOM_CLOSED"
+	ErrRoomFull           ErrorCode = "ROOM_FULL"
+	ErrNotAuthenticated   ErrorCode = "NOT_AUTHENTICATED"
+	ErrNotAuthorized      ErrorCode = "NOT_AUTHORIZED"
+	ErrSessionExpired     ErrorCode = "SESSION_EXPIRED"
+	ErrRoomNotActive      ErrorCode = "ROOM_NOT_ACTIVE"
+	ErrUserNotFound       ErrorCode = "USER_NOT_FOUND"
+	ErrSessionActive      ErrorCode = "SESSION_ACTIVE"
+	ErrRateLimited        ErrorCode = "RATE_LIMITED"
+	ErrInternal           ErrorCode = "INTERNAL_ERROR"
+	ErrStorageUnavailable ErrorCode = "STORAGE_UNAVAILABLE"
 )
 
 type ErrorResponse struct {

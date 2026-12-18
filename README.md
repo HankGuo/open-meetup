@@ -29,6 +29,18 @@ training sessions and meetups where the venue network is unreliable or absent.
 > `LAN-first realtime` · `self-hosted event software` · `Socket.IO room` · `offline conference tool` ·
 > `live audience participation` · `nickname check-in` · `offline workshop app`
 
+## 主持人交付：决策、启动、交接
+
+**现场首选 Go 单文件**。拿到和版本对应的二进制、SHA-256 校验值及启动说明后，核对校验值。若从源码预备交付机（不在会场装开发工具），先运行 `npm ci --workspace client --ignore-scripts`、`npm run build --workspace client`，再运行 `CGO_ENABLED=0 go build -o open-meetup .`。本仓库未自动发布外部可下载资产；不能把源码 CI 当成已发布版本。
+
+1. **先试网络。** 只用可信、隔离的场地局域网。启动 `./open-meetup serve --http=0.0.0.0:8090 --dir=./event-data`，先用主持机和一台参与设备验证可达，再展示加入地址。仅本机演练则绑定 `127.0.0.1:8090`。不做公网暴露、路由器端口转发或跨实例共享数据目录。默认在启动时生成一次主持口令；不要投屏或公开保存包含口令的终端输出。主持口令只用于开房，恢复旧房间使用原浏览器身份或原票据。
+2. **再开场。** 给每个作品写清任务和可观察的成功条件。冻结任务后按「初测→改动→原体验者复验」推进。低于目标、未回来的体验者和未复验的改动分别记录；汇总不是正式审计或认证。
+3. **看到没确认保存先暂停。** Go 运行时先写 SQLite，再确认关键变更。出现「未能确认保存」时，保持进程和资料目录，先查磁盘空间/权限，再刷新以核对现状并重试。可能已提交但网络回执丢失时，先读状态，不盲点两次。`/health` 的 `storageDegraded` 描述最近一次持久化尝试，不代表在线体检或容量承诺。
+4. **最后先导出再关房。** 主持人下载汇总；作者下载私人改进单。导出可能含活动信息，不使用敏感业务数据，分享前检查。Go 使用本地 SQLite 和单独的资产目录，应用不提供静态加密。关房先确认从 SQLite 移除房间，再处理附件；系统异常可能有未引用附件残留，停服后由管理员确认活动已结束再清理自己的目录。
+5. **离线排练。** 运行 `OPEN_MEETUP_BINARY=./open-meetup node scripts/smoke-lab.cjs`（已安装 Playwright Chromium，或提供 `CHROMIUM_PATH`）。脚本使用四个隔离浏览器会话，强制终止并重启原生进程后完成复验和导出。它验证软件流程，不代表现场几十台设备通过验收。
+
+下文出现的 `npm start` 是兼容保留的 **legacy Node/Socket.IO** 入口，不能与 Go 的数据目录、身份或安全约定混用。
+
 ## 目录
 
 - [核心定位](#核心定位)

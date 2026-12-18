@@ -5,7 +5,72 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { startServer, HOST_PASSWORD, REPO_ROOT } = require('../server/test/helpers/http-harness.js');
+const { spawn } = require('node:child_process');
+const legacy = require('../server/test/helpers/http-harness.js');
+const { HOST_PASSWORD, REPO_ROOT } = legacy;
+const nativeBinary = process.env.OPEN_MEETUP_BINARY;
+
+async function startServer(options) {
+  if (!nativeBinary) return legacy.startServer(options);
+  const port = options.port ?? (await legacy.findFreePort());
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawn(
+    path.resolve(nativeBinary),
+    ['serve', `--http=127.0.0.1:${port}`, `--dir=${options.recovery}`],
+    {
+      env: { ...process.env, HOST_PASSWORD: '', OPEN_MEETUP_LLM_API_KEY: '', OPEN_MEETUP_LLM_BASE_URL: '' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let spawnError;
+  let logs = '';
+  child.on('error', (err) => {
+    spawnError = err;
+  });
+  for (const pipe of [child.stdout, child.stderr]) {
+    pipe.on('data', (chunk) => {
+      logs = (logs + chunk).slice(-12000);
+    });
+  }
+  const exited = new Promise((resolve) => {
+    child.once('close', resolve);
+  });
+  async function stop(signal = 'SIGTERM') {
+    if (child.exitCode !== null || child.signalCode !== null || spawnError) return;
+    const timer = setTimeout(() => child.kill('SIGKILL'), 5000);
+    child.kill(signal);
+    try {
+      await exited;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  const deadline = Date.now() + 15000;
+  try {
+    while (Date.now() < deadline) {
+      if (spawnError || child.exitCode !== null || child.signalCode !== null) {
+        throw new Error(`Go binary exited before ready: ${spawnError || logs}`);
+      }
+      let res;
+      try {
+        res = await fetch(baseUrl + '/health', { signal: AbortSignal.timeout(500) });
+      } catch {}
+      if (res?.ok) {
+        const health = await res.json();
+        assert.equal(health.engine, 'pocketbase-go');
+        assert.equal(health.storageDegraded, false);
+        const hostPassword = /Host creation passcode \(keep local\): ([0-9a-f]{32})/.exec(logs)?.[1];
+        assert.ok(hostPassword, 'native binary did not generate a per-process host passcode');
+        return { baseUrl, port, stop, hostPassword };
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    throw new Error(`Open Meetup did not become ready: ${logs}`);
+  } catch (err) {
+    await stop();
+    throw err;
+  }
+}
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click();
 async function shot(p, name) {
   const panel = p.locator('dialog.lab');
@@ -16,6 +81,7 @@ async function shot(p, name) {
 async function smoke() {
   const recovery = await fs.mkdtemp(path.join(os.tmpdir(), 'open-meetup-lab-'));
   const serverOptions = {
+    recovery,
     clientDistPath: path.join(REPO_ROOT, 'client', 'dist'),
     env: { NODE_ENV: 'production', ROOM_RECOVERY_DIR: recovery },
   };
@@ -24,13 +90,15 @@ async function smoke() {
   const errors = [];
   try {
     server = await startServer(serverOptions);
-    const foreignOrigin = { Origin: 'https://example.invalid' };
-    const deniedPage = await fetch(server.baseUrl + '/health', { headers: foreignOrigin });
-    assert.equal(deniedPage.status, 403);
-    const deniedSocket = await fetch(server.baseUrl + '/socket.io/?EIO=4&transport=polling', {
-      headers: foreignOrigin,
-    });
-    assert.equal(deniedSocket.status, 403);
+    if (!nativeBinary) {
+      const foreignOrigin = { Origin: 'https://example.invalid' };
+      const deniedPage = await fetch(server.baseUrl + '/health', { headers: foreignOrigin });
+      assert.equal(deniedPage.status, 403);
+      const deniedSocket = await fetch(server.baseUrl + '/socket.io/?EIO=4&transport=polling', {
+        headers: foreignOrigin,
+      });
+      assert.equal(deniedSocket.status, 403);
+    }
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
     async function open(mobile) {
       const p = await browser.newPage(
@@ -49,7 +117,7 @@ async function smoke() {
     const host = await open(false);
     await host.getByPlaceholder('请输入姓名').fill('Host');
     await host.getByPlaceholder('请输入房间标题').fill('Studio');
-    await host.getByPlaceholder('请输入授权口令').fill(HOST_PASSWORD);
+    await host.getByPlaceholder('请输入授权口令').fill(server.hostPassword ?? HOST_PASSWORD);
     for (const label of [
       '创建房间',
       '我已牢记，继续主持',
@@ -95,10 +163,14 @@ async function smoke() {
     await owner.getByLabel('改动和复验方法').fill('已增加保存对话框，再导出一次。');
     await click(owner, '请原体验者复验');
     await first.getByLabel('复验记录').waitFor();
-    const persisted = await fs.readFile(path.join(recovery, 'room.enc'));
-    assert.doesNotMatch(persisted.toString('utf8'), /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
+    if (!nativeBinary) {
+      const persisted = await fs.readFile(path.join(recovery, 'room.enc'));
+      assert.doesNotMatch(persisted.toString('utf8'), /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
+    }
     await server.stop('SIGKILL');
+    const oldHostPassword = server.hostPassword;
     server = await startServer({ ...serverOptions, port: server.port });
+    if (nativeBinary) assert.notEqual(server.hostPassword, oldHostPassword);
     await first.reload();
     await click(first, '验收工坊');
     await first.getByLabel('复验记录').waitFor();
@@ -123,7 +195,8 @@ async function smoke() {
     assert.doesNotMatch(notes, /金额一致|Student|TKT-/);
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
+      (nativeBinary ? '[PocketBase Go binary] ' : '[legacy Node runtime] ') +
+        'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
     );
   } finally {
     await browser?.close();

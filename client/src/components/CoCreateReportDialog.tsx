@@ -135,6 +135,11 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
               const parsed = JSON.parse(payload);
               if (currentEvent === 'chunk' && typeof parsed.delta === 'string') {
                 setStreamPreview((prev) => prev + parsed.delta);
+              } else if (currentEvent === 'failed') {
+                setStreamPreview('');
+                setStatusMessage(
+                  typeof parsed.message === 'string' ? parsed.message : '未能确认保存，请重试。',
+                );
               } else if (currentEvent === 'done') {
                 setSummary(parsed as CoCreateSummary);
                 setStreamPreview('');
@@ -287,7 +292,8 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
       {showSettings ? (
         <div className="app-card mt-3 space-y-2.5 p-3.5 text-sm">
           <p className="text-xs text-[var(--text-soft)]">
-            可选填入任意 OpenAI 兼容接口（仅保存在当前进程内存，不落盘）。留空或离线时自动静默降级为本地离线聚类，绝不报错阻塞现场。
+            可选填入任意 OpenAI
+            兼容接口（仅保存在当前进程内存，不落盘）。留空或离线时自动静默降级为本地离线聚类，绝不报错阻塞现场。
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block">

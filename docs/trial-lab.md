@@ -19,7 +19,11 @@
 - 短时掉线可凭 Ticket 在宽限期内恢复。永久离开、被移出或超时清理后，不再保留其展位文本和本人所写评语。已发放展位的计数保留，退出不缩减分母；结束后冻结汇总。小组和现场位置可能让人推断身份；服务端进程持有明文，仅适合可信局域网与非敏感样例。
 - 只有一个活动房间。一轮工坊期间不同时开放进度检查、同题再投或返回编排。进入新一轮需要主持人确认清除上一轮。主动关房后不恢复；意外退出或重启可按下文恢复。无云端任务、账号校验、自动埋点或自动打开外链。
 
-## 重启恢复与保留
+## Go 单文件重启与保留（推荐现场交付）
+
+用同一台电脑、同一个服务地址及同一个 `--dir` 重启单文件，参与者凭原会话或 Ticket 重进。已确认的变更先持久化到 SQLite；未提交草稿不恢复，未收到回执需先刷新确认。主持人应在宽限期内重连。Go 数据由 SQLite 和独立的附件目录保存，不是应用层加密；不要把文件上传公开分享或填敏感真实资料。关闭房间前先导出，成功关房之后不会从旧活动快照重新出现。正常关房后的附件清理为后续操作，异常退出可能留下无引用附件。
+
+## 历史 Node/Socket.IO 的重启恢复与保留
 
 - 默认 `npm start` 使用当前用户目录中的 `~/.open-meetup`。在同一台电脑、同一目录和同一访问地址重新启动，已提交的房间及互测状态会恢复。原浏览器会尝试重连；也可用原 Ticket 重进。新启动打印的主持人口令只能创建新房，不能接管恢复中的房间。
 - 已恢复的房间中，主持人和参与者从离线状态重新接入；默认在 5 分钟内重连，主持人超时会结束房间。超过 8 小时未保存的快照在下次启动时清理；运行期间主动关房会删除快照。机器关机时不会自动删除文件。未提交草稿不会恢复。已导出的文件由下载者管理；此功能不是归档、跨机器灾备或零数据丢失保证。
@@ -28,6 +32,6 @@
 
 ## Verify
 
-Run `npm ci`, `npm test`, `npm run lint` and `npm run format`. With Playwright and Chromium available, run `node scripts/smoke-lab.cjs` (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the built app on loopback and uses one host and three independent mobile browser contexts. It also kills and restarts the actual server during remediation, then verifies the original tester can complete the pending retest. The separate real Socket.IO test exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
+Go: build the executable as shown in the README, then run `OPEN_MEETUP_BINARY=./open-meetup node scripts/smoke-lab.cjs` with Playwright and Chromium. For the legacy Node mode, run `npm ci`, `npm test`, `npm run lint`, `npm run format`, and `node scripts/smoke-lab.cjs` without the binary option (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the built app on loopback and uses one host and three independent mobile browser contexts. It also kills and restarts the actual server during remediation, then verifies the original tester can complete the pending retest. The separate real Socket.IO test exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
 
 Related designs: [FeedbackFruits peer allocation](https://help.feedbackfruits.com/hc/en-us/articles/37317127429010-Peer-Review-For-Teachers-Setting-up-NEW-UI), [Canvas late allocations](https://community.instructure.com/en/instructure/kb/articles/660698-unknown), [Maze task outcomes](https://help.maze.co/articles/6580904349-prototype-test-understanding-your-prototype-test-results). This implementation focuses on in-room remediation rather than LMS grades or instrumented click-path analysis.

@@ -5,6 +5,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log"
+	"maps"
 	"net/url"
 	"sort"
 	"strings"
@@ -222,6 +224,56 @@ type RoomManager struct {
 	assets           *AssetStorage
 	room             *Room
 	clientToIdentity map[string]Identity
+	storageDegraded  bool
+}
+
+// roomCheckpoint captures the last committed state while the manager is locked.
+// Request and realtime readers cannot observe the pending changes.
+type roomCheckpoint struct {
+	room    *Room
+	clients map[string]Identity
+}
+
+func (rm *RoomManager) checkpointLocked() roomCheckpoint {
+	return roomCheckpoint{room: cloneRoom(rm.room), clients: maps.Clone(rm.clientToIdentity)}
+}
+
+func (rm *RoomManager) rollbackLocked(before roomCheckpoint) {
+	rm.room, rm.clientToIdentity = before.room, before.clients
+}
+
+func (rm *RoomManager) recordStorageResultLocked(operation string, err error) {
+	degraded := err != nil
+	if degraded != rm.storageDegraded {
+		if degraded {
+			// Don't log raw records or filesystem paths from persistence errors.
+			log.Printf("open-meetup: %s failed (%T); workshop storage is degraded", operation, err)
+		} else {
+			log.Print("open-meetup: workshop storage has recovered")
+		}
+	}
+	rm.storageDegraded = degraded
+}
+
+func (rm *RoomManager) StorageDegraded() bool {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	return rm.storageDegraded
+}
+
+func storageFailure() RPCResult {
+	return Fail("未能确认保存。请查看服务存储状态，刷新确认后再试。", ErrStorageUnavailable)
+}
+
+func (rm *RoomManager) commitLocked(before roomCheckpoint, removedURLs ...string) bool {
+	err := rm.store.SaveRoom(rm.room)
+	rm.recordStorageResultLocked("save room", err)
+	if err != nil {
+		rm.rollbackLocked(before)
+		return false
+	}
+	rm.cleanupUnreferencedUploadsLocked(removedURLs)
+	return true
 }
 
 func NewRoomManager(cfg Config, store RoomStore, assets *AssetStorage) (*RoomManager, error) {
@@ -261,7 +313,9 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 		loaded.UpdatedAt > nowMs+60_000 ||
 		time.Duration(nowMs-loaded.UpdatedAt)*time.Millisecond >= MaxRoomIdleDuration {
 		roomID := loaded.ID
-		_ = rm.store.ClearAll()
+		if err := rm.store.ClearAll(); err != nil {
+			return fmt.Errorf("discard snapshot: %w", err)
+		}
 		if rm.assets != nil {
 			_ = rm.assets.DeleteRoom(roomID)
 		}
@@ -284,7 +338,9 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 	host, hasHost := loaded.Participants[loaded.HostID]
 	if !hasHost || host.Role != RoleHost {
 		roomID := loaded.ID
-		_ = rm.store.ClearAll()
+		if err := rm.store.ClearAll(); err != nil {
+			return fmt.Errorf("discard snapshot: %w", err)
+		}
 		if rm.assets != nil {
 			_ = rm.assets.DeleteRoom(roomID)
 		}
@@ -296,8 +352,10 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 		loaded.Code = generateRoomCode()
 	}
 	loaded.UpdatedAt = nowMs
+	if err := rm.store.SaveRoom(loaded); err != nil {
+		return fmt.Errorf("restore snapshot: %w", err)
+	}
 	rm.room = loaded
-	_ = rm.store.SaveRoom(loaded)
 	return nil
 }
 
@@ -362,16 +420,21 @@ func (rm *RoomManager) SnapshotRoomByCode(code string) *Room {
 	return nil
 }
 
-func (rm *RoomManager) SaveCoCreateSummary(roomID string, summary CoCreateSummary) {
+func (rm *RoomManager) SaveCoCreateSummary(roomID string, summary CoCreateSummary) bool {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
+
 	if rm.room == nil || rm.room.ID != roomID {
-		return
+		return false
 	}
+	before := rm.checkpointLocked()
 	cp := summary
 	rm.room.CoCreateSummary = &cp
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return false
+	}
+	return true
 }
 
 func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string, participantLimitRaw any) RPCResult {
@@ -400,6 +463,7 @@ func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string
 		return Fail("密码错误", ErrInvalidPassword)
 	}
 
+	before := rm.checkpointLocked()
 	rm.detachClientLocked(clientID)
 
 	now := time.Now().UnixMilli()
@@ -438,7 +502,9 @@ func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: host.UserID, SessionID: host.SessionID}
 	}
-	_ = rm.store.SaveRoom(room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(room, host))
 }
 
@@ -453,6 +519,7 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 		return Fail("房间已关闭", ErrRoomClosed)
 	}
 
+	before := rm.checkpointLocked()
 	if ticketPtr != nil {
 		reqTicket := normalizeTicket(*ticketPtr)
 		if reqTicket == "" {
@@ -478,7 +545,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 		if clientID != "" {
 			rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 		}
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before) {
+			return storageFailure()
+		}
 		return OK(buildRoomStateSync(rm.room, p))
 	}
 
@@ -513,7 +582,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 	}
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -535,6 +606,7 @@ func (rm *RoomManager) Reconnect(identity Identity, clientID string) RPCResult {
 		return Fail("会话已过期", ErrSessionExpired)
 	}
 
+	before := rm.checkpointLocked()
 	if p.ClientID != "" && p.ClientID != clientID {
 		delete(rm.clientToIdentity, p.ClientID)
 	}
@@ -548,7 +620,9 @@ func (rm *RoomManager) Reconnect(identity Identity, clientID string) RPCResult {
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 	}
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -561,6 +635,13 @@ func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
 		return LeaveResult{OK: false, Error: &ErrorResponse{Message: "未认证", Code: ErrNotAuthenticated}}
 	}
 
+	if p.Role == RoleHost {
+		if !rm.closeRoomLocked() {
+			return LeaveResult{Error: storageFailure().Error}
+		}
+		return LeaveResult{OK: true, RoomClosed: true, Reason: CloseReasonHostLeft}
+	}
+	before := rm.checkpointLocked()
 	removedURLs := collectManagedUploadURLs(p.Works, rm.room.ID)
 	ForgetLabMember(rm.room.Lab, p.UserID)
 	delete(rm.room.Participants, p.UserID)
@@ -569,13 +650,9 @@ func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
 
-	if p.Role == RoleHost {
-		rm.closeRoomLocked()
-		return LeaveResult{OK: true, RoomClosed: true, Reason: CloseReasonHostLeft}
+	if !rm.commitLocked(before, removedURLs...) {
+		return LeaveResult{Error: storageFailure().Error}
 	}
-
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
-	_ = rm.store.SaveRoom(rm.room)
 	return LeaveResult{OK: true, RoomClosed: false}
 }
 
@@ -590,7 +667,9 @@ func (rm *RoomManager) ForceEndRoom(identity Identity) RPCResult {
 	if p.Role != RoleHost {
 		return Fail("仅主持人可执行此操作", ErrNotAuthorized)
 	}
-	rm.closeRoomLocked()
+	if !rm.closeRoomLocked() {
+		return storageFailure()
+	}
 	return OK(map[string]bool{"closed": true})
 }
 
@@ -614,6 +693,7 @@ func (rm *RoomManager) KickParticipant(identity Identity, targetUserID string) (
 		return Fail("参与者不存在", ErrUserNotFound), ""
 	}
 
+	before := rm.checkpointLocked()
 	removedURLs := collectManagedUploadURLs(target.Works, rm.room.ID)
 	targetClientID := target.ClientID
 	ForgetLabMember(rm.room.Lab, targetID)
@@ -622,8 +702,9 @@ func (rm *RoomManager) KickParticipant(identity Identity, targetUserID string) (
 		delete(rm.clientToIdentity, targetClientID)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before, removedURLs...) {
+		return storageFailure(), ""
+	}
 
 	return OK(KickResult{
 		KickedUserID:   targetID,
@@ -649,10 +730,13 @@ func (rm *RoomManager) StartLive(identity Identity) RPCResult {
 	if len(rm.room.Pages) == 0 {
 		return Fail("至少保留一个页面后再开始", ErrBadRequest)
 	}
+	before := rm.checkpointLocked()
 	rm.room.Phase = PhaseLive
 	rm.room.CurrentStep = 0
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(nil)
 }
 
@@ -674,6 +758,7 @@ func (rm *RoomManager) ReturnToSetup(identity Identity) RPCResult {
 		return Fail("请先结束验收工坊，避免丢失互测进度。", ErrBadRequest)
 	}
 
+	before := rm.checkpointLocked()
 	rm.room.Phase = PhaseSetup
 	if openCI := GetOpenCheckIn(rm.room); openCI != nil {
 		openCI.Open = false
@@ -686,7 +771,9 @@ func (rm *RoomManager) ReturnToSetup(identity Identity) RPCResult {
 		rm.room.CurrentStep = maxStep
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(nil)
 }
 
@@ -706,9 +793,12 @@ func (rm *RoomManager) NextStep(identity Identity) RPCResult {
 	}
 	maxStep := max(0, len(rm.room.Pages)-1)
 	if rm.room.CurrentStep < maxStep {
+		before := rm.checkpointLocked()
 		rm.room.CurrentStep++
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before) {
+			return storageFailure()
+		}
 	}
 	return OK(nil)
 }
@@ -728,9 +818,12 @@ func (rm *RoomManager) PrevStep(identity Identity) RPCResult {
 		return Fail("请先开始播放后再切换页面", ErrBadRequest)
 	}
 	if rm.room.CurrentStep > 0 {
+		before := rm.checkpointLocked()
 		rm.room.CurrentStep--
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before) {
+			return storageFailure()
+		}
 	}
 	return OK(nil)
 }
@@ -757,9 +850,12 @@ func (rm *RoomManager) UpdatePages(identity Identity, rawPages any) RPCResult {
 		return Fail(fmt.Sprintf("页面数量不能超过 %d 个", MaxMeetingPages), ErrBadRequest)
 	}
 
-	rm.applyPagesConfigurationLocked(pages)
+	before := rm.checkpointLocked()
+	removedURLs := rm.applyPagesConfigurationLocked(pages)
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before, removedURLs...) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -791,6 +887,7 @@ func (rm *RoomManager) UpdatePageContent(identity Identity, pageIDInput string, 
 	if !exists {
 		return Fail("页面不存在", ErrBadRequest)
 	}
+	before := rm.checkpointLocked()
 	if content != nil {
 		if !isPageContentTypeValid(content.Type) {
 			return Fail("内容类型不合法", ErrBadRequest)
@@ -803,7 +900,9 @@ func (rm *RoomManager) UpdatePageContent(identity Identity, pageIDInput string, 
 		delete(rm.room.PageContents, pageID)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -825,10 +924,13 @@ func (rm *RoomManager) ImportLayoutTemplate(identity Identity, rawTemplate any) 
 	if !ok {
 		return Fail("编排模板格式不合法", ErrBadRequest)
 	}
-	rm.applyPagesConfigurationLocked(pages)
+	before := rm.checkpointLocked()
+	removedURLs := rm.applyPagesConfigurationLocked(pages)
 	rm.room.PageContents = contents
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before, removedURLs...) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -883,6 +985,21 @@ func (rm *RoomManager) SubmitWork(identity Identity, pageIDInput, workURLInput, 
 		return Fail("请填写有效的 http/https 作品链接", ErrBadRequest)
 	}
 
+	if mode == "image" {
+		if rm.assets == nil {
+			return storageFailure()
+		}
+		fileName := strings.TrimPrefix(workURL, UploadURLPrefix+"/"+rm.room.ID+"/")
+		exists, err := rm.assets.HasObject(rm.room.ID, fileName)
+		if err != nil {
+			rm.recordStorageResultLocked("validate uploaded image", err)
+			return storageFailure()
+		}
+		if !exists {
+			return Fail("找不到已上传的图片，请重新上传。", ErrBadRequest)
+		}
+	}
+	before := rm.checkpointLocked()
 	if p.Works == nil {
 		p.Works = make(map[string]ParticipantWorkSubmission)
 	}
@@ -902,11 +1019,14 @@ func (rm *RoomManager) SubmitWork(identity Identity, pageIDInput, workURLInput, 
 	} else {
 		rm.room.Outcomes.URLSubmissions++
 	}
+	var removedURLs []string
 	if hadPrev && prev.URL != workURL {
-		rm.cleanupUnreferencedUploadsLocked([]string{prev.URL})
+		removedURLs = append(removedURLs, prev.URL)
 	}
 	rm.room.UpdatedAt = now
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before, removedURLs...) {
+		return storageFailure()
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -1031,8 +1151,6 @@ func (rm *RoomManager) RevertUpload(identity Identity, uploadURLInput string) RP
 		return Fail("上传地址无效", ErrBadRequest)
 	}
 	rm.cleanupUnreferencedUploadsLocked([]string{norm})
-	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
 	return OK(map[string]bool{"reverted": true})
 }
 
@@ -1063,6 +1181,7 @@ func (rm *RoomManager) LabRequest(identity Identity, action string, payload map[
 		if isHost != hostCmd {
 			return Fail("无此权限", ErrNotAuthorized)
 		}
+		before := rm.checkpointLocked()
 		if action == "open" {
 			if CurrentPeer(rm.room.PeerRounds) != nil || GetOpenCheckIn(rm.room) != nil {
 				return Fail("请先结束投票或进度检查", ErrBadRequest)
@@ -1085,11 +1204,14 @@ func (rm *RoomManager) LabRequest(identity Identity, action string, payload map[
 				errMsg = LabParticipantAction(rm.room.Lab, p.UserID, action, payload)
 			}
 			if errMsg != "" {
+				rm.rollbackLocked(before)
 				return Fail(errMsg, ErrBadRequest)
 			}
 		}
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before) {
+			return storageFailure()
+		}
 	}
 
 	return OK(ProjectLab(rm.room.Lab, p.UserID, isHost, online))
@@ -1098,6 +1220,8 @@ func (rm *RoomManager) LabRequest(identity Identity, action string, payload map[
 func (rm *RoomManager) HostPeer(identity Identity, action string, payload map[string]any) RPCResult {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
+
+	before := rm.checkpointLocked()
 
 	p := rm.authorizeLocked(identity)
 	if p == nil {
@@ -1119,7 +1243,9 @@ func (rm *RoomManager) HostPeer(identity Identity, action string, payload map[st
 		return Fail(errMsg, ErrBadRequest)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(map[string]bool{"done": true})
 }
 
@@ -1159,6 +1285,8 @@ func (rm *RoomManager) AnswerPeer(identity Identity, payload map[string]any) RPC
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
+	before := rm.checkpointLocked()
+
 	p := rm.authorizeLocked(identity)
 	if p == nil {
 		return Fail("未认证", ErrNotAuthenticated)
@@ -1189,7 +1317,9 @@ func (rm *RoomManager) AnswerPeer(identity Identity, payload map[string]any) RPC
 		}
 		p.AnsweredPeer = &ballot
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before) {
+			return storageFailure()
+		}
 	}
 	return OK(map[string]string{"ballot": ballot})
 }
@@ -1206,6 +1336,7 @@ func (rm *RoomManager) HostCheckIn(identity Identity, action string, roundRaw an
 		return Fail("仅主持人可管理进度检查", ErrNotAuthorized)
 	}
 
+	before := rm.checkpointLocked()
 	active := GetOpenCheckIn(rm.room)
 	switch action {
 	case "open":
@@ -1227,7 +1358,9 @@ func (rm *RoomManager) HostCheckIn(identity Identity, action string, roundRaw an
 				Open:  true,
 			})
 			rm.room.UpdatedAt = time.Now().UnixMilli()
-			_ = rm.store.SaveRoom(rm.room)
+			if !rm.commitLocked(before) {
+				return storageFailure()
+			}
 		}
 	case "close":
 		roundNum, ok := toStrictInt(roundRaw)
@@ -1241,7 +1374,9 @@ func (rm *RoomManager) HostCheckIn(identity Identity, action string, roundRaw an
 		if target.Open {
 			target.Open = false
 			rm.room.UpdatedAt = time.Now().UnixMilli()
-			_ = rm.store.SaveRoom(rm.room)
+			if !rm.commitLocked(before) {
+				return storageFailure()
+			}
 		}
 	case "list":
 		// read-only
@@ -1280,6 +1415,7 @@ func (rm *RoomManager) AnswerCheckIn(identity Identity, roundRaw any, choiceRaw 
 	if rm.room.Phase != PhaseLive || active == nil || roundNum != active.Round {
 		return Fail("此轮进度检查已结束", ErrBadRequest)
 	}
+	before := rm.checkpointLocked()
 	switch choice {
 	case "ready":
 		active.Ready++
@@ -1291,7 +1427,9 @@ func (rm *RoomManager) AnswerCheckIn(identity Identity, roundRaw any, choiceRaw 
 	r := active.Round
 	p.AnsweredCheckInRound = &r
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if !rm.commitLocked(before) {
+		return storageFailure()
+	}
 	return OK(map[string]int{"round": active.Round})
 }
 
@@ -1332,7 +1470,7 @@ func (rm *RoomManager) OnClientDisconnected(clientID string) bool {
 	p.Online = false
 	p.LastSeenAt = time.Now().UnixMilli()
 	rm.room.UpdatedAt = p.LastSeenAt
-	_ = rm.store.SaveRoom(rm.room)
+	rm.recordStorageResultLocked("save presence", rm.store.SaveRoom(rm.room))
 	return true
 }
 
@@ -1353,7 +1491,16 @@ func (rm *RoomManager) CleanupExpired(now time.Time) CleanupResult {
 			expired = append(expired, p)
 		}
 	}
+	for _, p := range expired {
+		if p.UserID == rm.room.HostID {
+			if rm.closeRoomLocked() {
+				res.ClosedRooms = append(res.ClosedRooms, CloseReasonHostTimeout)
+			}
+			return res
+		}
+	}
 	if len(expired) > 0 {
+		before := rm.checkpointLocked()
 		var removedURLs []string
 		for _, p := range expired {
 			res.RemovedParticipants = append(res.RemovedParticipants, toPublicParticipant(p))
@@ -1364,15 +1511,12 @@ func (rm *RoomManager) CleanupExpired(now time.Time) CleanupResult {
 				delete(rm.clientToIdentity, p.ClientID)
 			}
 		}
-		rm.cleanupUnreferencedUploadsLocked(removedURLs)
 		rm.room.UpdatedAt = nowMs
-		_ = rm.store.SaveRoom(rm.room)
+		if !rm.commitLocked(before, removedURLs...) {
+			return CleanupResult{}
+		}
 	}
 
-	if _, hostAlive := rm.room.Participants[rm.room.HostID]; !hostAlive {
-		res.ClosedRooms = append(res.ClosedRooms, CloseReasonHostTimeout)
-		rm.closeRoomLocked()
-	}
 	return res
 }
 
@@ -1460,23 +1604,27 @@ func (rm *RoomManager) detachClientLocked(clientID string) {
 	oldP.Online = false
 	oldP.LastSeenAt = time.Now().UnixMilli()
 	rm.room.UpdatedAt = oldP.LastSeenAt
-	_ = rm.store.SaveRoom(rm.room)
 }
 
-func (rm *RoomManager) closeRoomLocked() {
+func (rm *RoomManager) closeRoomLocked() bool {
 	roomID := ""
 	if rm.room != nil {
 		roomID = rm.room.ID
 	}
+	err := rm.store.ClearAll()
+	rm.recordStorageResultLocked("close room", err)
+	if err != nil {
+		return false
+	}
 	rm.clientToIdentity = make(map[string]Identity)
 	rm.room = nil
-	_ = rm.store.ClearAll()
 	if rm.assets != nil && roomID != "" {
 		_ = rm.assets.DeleteRoom(roomID)
 	}
+	return true
 }
 
-func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefinition) {
+func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefinition) []string {
 	rm.room.Pages = pages
 	validIDs := make(map[string]bool, len(pages))
 	showcaseModes := make(map[string]string)
@@ -1515,11 +1663,11 @@ func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefiniti
 			p.Works = nil
 		}
 	}
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
 	maxStep := max(0, len(pages)-1)
 	if rm.room.CurrentStep > maxStep {
 		rm.room.CurrentStep = maxStep
 	}
+	return removedURLs
 }
 
 func (rm *RoomManager) cleanupUnreferencedUploadsLocked(urls []string) {

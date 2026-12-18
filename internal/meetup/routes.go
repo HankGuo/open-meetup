@@ -204,6 +204,7 @@ func (s *Service) RegisterRoutes(se *core.ServeEvent) {
 func (s *Service) handleHealth(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{
 		"status":               "ok",
+		"storageDegraded":      s.Rooms.StorageDegraded(),
 		"engine":               "pocketbase-go",
 		"activeRooms":          s.Rooms.GetActiveRoomCount(),
 		"activeClients":        s.Broker.ActiveClientCount(),
@@ -762,7 +763,9 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 	streamMode := e.Request.URL.Query().Get("stream") == "1"
 	if !streamMode {
 		summary := s.Aggregator.Aggregate(e.Request.Context(), room, nil)
-		s.Rooms.SaveCoCreateSummary(room.ID, summary)
+		if !s.Rooms.SaveCoCreateSummary(room.ID, summary) {
+			return e.JSON(http.StatusServiceUnavailable, map[string]string{"error": storageFailure().Error.Message})
+		}
 		s.Broker.BroadcastRoom("cocreate:summary", summary)
 		return e.JSON(http.StatusOK, summary)
 	}
@@ -781,7 +784,12 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 		_, _ = fmt.Fprintf(e.Response, "event: chunk\ndata: %s\n\n", string(chunk))
 		_ = rc.Flush()
 	})
-	s.Rooms.SaveCoCreateSummary(room.ID, summary)
+	if !s.Rooms.SaveCoCreateSummary(room.ID, summary) {
+		raw, _ := json.Marshal(storageFailure().Error)
+		_, _ = fmt.Fprintf(e.Response, "event: failed\ndata: %s\n\n", raw)
+		_ = rc.Flush()
+		return nil
+	}
 	s.Broker.BroadcastRoom("cocreate:summary", summary)
 
 	doneBytes, _ := json.Marshal(summary)
@@ -842,7 +850,7 @@ func printStartupBanner(addr string, cfg Config, llm CoCreateConfigStatus, recov
 	if len(lanLines) == 0 {
 		lanLines = append(lanLines, "   LAN:   (no non-loopback IPv4 detected)")
 	}
-	pwdHint := "configured via HOST_PASSWORD"
+	pwdHint := "configured for this process (not shown here)"
 	if cfg.IsHostPasswordDefault {
 		pwdHint = cfg.HostPassword + " (default dev password)"
 	}
