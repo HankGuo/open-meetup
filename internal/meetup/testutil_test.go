@@ -123,6 +123,11 @@ func (h *testHarness) rpc(action string, clientID string, ident *Identity, paylo
 		body = []byte("{}")
 	}
 
+	if (action == "room:create" || action == "room:join" || action == "room:reconnect") && clientID != "" {
+		if !h.svc.Broker.HasClient(clientID) {
+			h.svc.Broker.Register(clientID)
+		}
+	}
 	req, err := http.NewRequest(http.MethodPost, h.server.URL+"/api/rpc/"+action, bytes.NewReader(body))
 	if err != nil {
 		h.t.Fatalf("new rpc request: %v", err)

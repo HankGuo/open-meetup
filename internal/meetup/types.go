@@ -220,6 +220,7 @@ type Room struct {
 	UpdatedAt        int64                       `json:"updatedAt"`
 	Pages            []MeetingPageDefinition     `json:"pages"`
 	PageContents     map[string]PageContent      `json:"pageContents"`
+	UploadOwners     map[string]string           `json:"uploadOwners,omitempty"`
 }
 
 type RoomStateSync struct {

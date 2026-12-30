@@ -1,208 +1,222 @@
-# API Reference / 接口文档
+# API and realtime protocol
 
-## 1. HTTP API
+This document describes the production Go service. The legacy Node + Socket.IO implementation under `server/` is a compatibility target and uses different transport code.
+
+All production requests are same-origin. No internet API is required.
+
+## HTTP endpoints
 
 ### `GET /health`
-
-Server health status.
-
-Response:
 
 ```json
 {
   "status": "ok",
+  "engine": "pocketbase-go",
   "activeRooms": 1,
+  "activeClients": 4,
   "disconnectGraceMs": 300000,
   "socketPingIntervalMs": 10000,
-  "socketPingTimeoutMs": 10000
+  "socketPingTimeoutMs": 10000,
+  "llmConfigured": false,
+  "lanUrls": ["http://192.168.1.20:8080"]
 }
 ```
+
+The two socket timing fields are retained for client compatibility. Realtime transport uses SSE heartbeats rather than Socket.IO packets.
 
 ### `GET /api/room/current`
 
-Returns current room summary.
-
-Response (no room):
-
-```json
-{
-  "exists": false
-}
-```
-
-Response (room exists):
+Returns `{ "exists": false }` or a room summary:
 
 ```json
 {
   "exists": true,
-  "title": "My Meetup",
+  "id": "room-uuid",
+  "code": "AB12CD34",
+  "title": "Neighbourhood design review",
   "participantLimit": 50,
   "status": "active",
-  "phase": "setup",
+  "phase": "live",
   "currentStep": 0,
-  "totalPages": 3,
-  "hostId": "..."
+  "totalPages": 2,
+  "hostId": "user-uuid"
 }
 ```
 
 ### `POST /api/room/ticket-check`
 
-Checks whether a ticket is currently valid. Uses POST so the ticket never
-appears in access logs or proxy logs.
-
-Request body:
+Checks a ticket without placing it in the URL or access log.
 
 ```json
-{
-  "ticket": "TKT-XXXXXXXXXXXX"
-}
+{ "ticket": "TKT-ABC12345" }
 ```
 
-Response:
+Responses:
 
-```json
-{
-  "valid": true
-}
-```
-
-Rate limited (per IP, NAT-friendly default 300/min):
-
-```json
-{
-  "valid": false,
-  "error": "Too many requests. Please retry later."
-}
-```
-
-Invalid / room unavailable:
-
-```json
-{
-  "valid": false,
-  "error": "Ticket invalid or room unavailable."
-}
-```
+- `200`: `{ "valid": true }` for a current host or participant ticket.
+- `200`: `{ "valid": false, "error": "Ticket invalid or room unavailable." }` for an unknown ticket.
+- `400`: missing ticket or malformed JSON.
+- `429`: ticket-check rate limit exceeded. The client preserves the stored ticket in this case.
 
 ### `POST /api/uploads/image`
 
-Raw image upload endpoint.
+Participant image upload during the live phase.
 
-- Header: `x-open-meetup-ticket: <ticket>`
-- Header: `x-open-meetup-page-id: <pageId>`
-- Header: `content-type: image/*`
-- Body: raw binary image bytes
+Headers:
 
-Response:
+```text
+Content-Type: image/png
+X-Open-Meetup-Ticket: TKT-ABC12345
+X-Open-Meetup-Page-Id: showcase-page-id
+```
+
+The body is raw image bytes. A successful response is:
 
 ```json
-{
-  "url": "/uploads/<roomId>/<fileName>"
-}
+{ "url": "/uploads/<roomId>/<fileName>" }
 ```
 
 ### `POST /api/uploads/template-asset`
 
-Host-only asset upload for layout templates (setup phase, host ticket required).
-Same headers/contract as `POST /api/uploads/image` minus the page id header.
+Host-only image upload during setup. It uses the ticket and content-type headers above, without a page ID.
 
-### `GET /uploads/:roomId/:fileName`
+### `GET /uploads/{roomId}/{fileName}`
 
-Read-only uploaded asset endpoint.  
-Both `roomId` and `fileName` are strictly sanitized. Responses always carry
-`Content-Security-Policy: sandbox` and `X-Content-Type-Options: nosniff`;
-SVG files are served as `Content-Disposition: attachment` (and are rejected
-on upload unless `ALLOW_SVG_UPLOAD=1`).
+Serves an asset belonging to the active room. Responses include `Content-Security-Policy: sandbox`, `X-Content-Type-Options: nosniff` and `Cache-Control: private, no-store`. SVG is rejected by default and is forced to download when explicitly enabled.
 
----
+### Co-creation summary and reports
 
-## 2. Socket.IO Events
+| Endpoint                                | Authorization    | Result                                                     |
+| --------------------------------------- | ---------------- | ---------------------------------------------------------- |
+| `GET /api/cocreate/config`              | Host             | Sanitized local/LAN model configuration                    |
+| `POST /api/cocreate/config`             | Host             | Update in-memory configuration                             |
+| `POST /api/cocreate/aggregate`          | Host             | Deterministic local summary or configured LAN model result |
+| `POST /api/cocreate/aggregate?stream=1` | Host             | SSE `chunk` and `done` events                              |
+| `GET /api/cocreate/summary`             | Any current seat | Cached summary or local preview                            |
+| `GET /api/rooms/{code}/report.md`       | Host             | Markdown report download                                   |
+| `GET /api/rooms/{code}/report.html`     | Host             | Self-contained HTML report download                        |
 
-All responses use:
+Report and configuration endpoints accept the identity headers below or `X-Open-Meetup-Ticket` with a host ticket. `{code}` accepts a room code, room ID or `current` when that room is active.
+
+## JSON RPC
+
+### Request
+
+`POST /api/rpc/{action}`
+
+Headers:
+
+```text
+Content-Type: application/json
+X-Open-Meetup-Client-Id: browser-generated-client-uuid
+X-Open-Meetup-User-Id: user-uuid
+X-Open-Meetup-Session-Id: session-uuid
+```
+
+Identity headers are needed for authenticated actions after create/join. The client ID binds the RPC action to its SSE connection.
+
+Responses use the same envelope for successes and domain failures:
 
 ```ts
-type SocketResult<T> =
-  { success: true; data: T } | { success: false; error: { message: string; code: string } };
+type RPCResult<T> = { success: true; data: T } | { success: false; error: { message: string; code: string } };
 ```
+
+Common error codes include `BAD_REQUEST`, `NOT_AUTHENTICATED`, `NOT_AUTHORIZED`, `SESSION_ACTIVE`, `SESSION_EXPIRED`, `ROOM_NOT_FOUND`, `ROOM_FULL` and `RATE_LIMITED`.
 
 ### Room lifecycle
 
-- `room:create` payload: `{ userName, title, password, participantLimit? }`
-  - Wrong passwords are rate-limited per IP (`RATE_LIMITED` after repeated failures).
-- `room:join` payload: `{ userName, ticket? }`
-  - Duplicate nicknames are rejected; a ticket already bound to a live socket
-    is rejected with `SESSION_ACTIVE` (prevents silent ghost-tab takeover).
-- `room:reconnect` payload: `{ userId, sessionId }`
-- `room:leave` payload: `{}`
-- `room:end` payload: `{}`
-- `room:kick` payload: `{ userId }` — host only; disconnects the target and
-  cleans up their submissions/uploads.
+| Action           | Payload                                            | Role / behavior                                           |
+| ---------------- | -------------------------------------------------- | --------------------------------------------------------- |
+| `room:create`    | `{ userName, title, password, participantLimit? }` | Create the single active room                             |
+| `room:join`      | `{ userName, ticket? }`                            | Join with a unique nickname or restore a ticket           |
+| `room:reconnect` | `{ userId, sessionId }`                            | Restore an existing session                               |
+| `room:leave`     | `{}`                                               | Participant leaves; host departure closes the room        |
+| `room:end`       | `{}`                                               | Host ends the room and clears active state                |
+| `room:kick`      | `{ userId }`                                       | Host removes a participant and their unreferenced uploads |
+| `room:outcomes`  | `{}`                                               | Host receives aggregate participation counters            |
 
-Server push:
+A ticket bound to another live client is rejected with `SESSION_ACTIVE`. Reconnecting does not create a second participation session.
 
-- `state:sync` room state snapshot (participants/phase/step/pages — no page contents)
-- `content:update` payload: `{ entries: Array<[pageId, PageContent | null]> }` — content delta
-- `content:reset` payload: `{ pageContents }` — full content reset after structural page changes
-- `room:closed` payload: `{ reason }` — including `SERVER_SHUTDOWN` on graceful shutdown
-- `room:kicked` — sent to a participant removed by the host
-- `rate:limited` payload: `{ windowMs }` — the connection exceeded the event rate limit
+### Host navigation and composition
 
-### Host controls
+- `control:start-live`, `control:return-setup`, `control:next`, `control:prev`: `{}`.
+- `pages:update`: `{ pages: MeetingPageDefinition[] }`.
+- `page:update`: `{ pageId, content: { type, content } | null }`.
+- `layout:import`: `{ template }`.
 
-- `control:start-live`
-- `control:return-setup`
-- `control:next`
-- `control:prev`
+Page structure and content editing are setup-only. Returning to setup closes the current check-in and peer round, and refuses to discard an active Field Lab.
 
-### Page orchestration
+### Participant work
 
-- `pages:update` payload: `{ pages: MeetingPageDefinition[] }`
-- `page:update` payload: `{ pageId, content: { type, content } | null }`
-- `layout:import` payload: `{ template }`
+- `work:submit`: `{ pageId, url, description }`. URL mode accepts HTTP(S); image mode accepts a managed upload URL for the current room.
+- `upload:revert`: `{ url }`. Removes the caller's own unreferenced, unsubmitted managed upload. Host assets and files referenced by works, image pages or Excalidraw scenes are protected.
 
-### Participant interaction
+### Check-in
 
-- `work:submit` payload: `{ pageId, url, description }`
-- `upload:revert` payload: `{ url }`
+| Action            | Role        | Payload                   |
+| ----------------- | ----------- | ------------------------- |
+| `check-in:open`   | Host, live  | `{}`                      |
+| `check-in:list`   | Host        | `{}`                      |
+| `check-in:close`  | Host        | `{ round }`               |
+| `check-in:answer` | Participant | `{ round, choice: "ready" | "moreTime" | "help" }` |
 
----
+One session can answer once per round. Public state exposes only `openCheckInRound`; the participant's own answer is returned in their private synchronization response. At most 20 aggregate rounds are retained with the room and included in SQLite recovery.
 
-## 3. Security Constraints
+### Peer instruction
 
-- Ticket is required for image upload and is always verified server-side.
-- Uploads are validated by magic bytes, not by the Content-Type header; SVG is rejected by default.
-- Uploaded file path segments must pass strict whitelist validation.
-- Storage layer also verifies resolved paths stay inside upload root.
-- Per-room asset quota and per-page content size limits are enforced server-side.
-- Socket connections are rate limited per connection; host password attempts are
-  locked out per IP after repeated failures; password comparison is constant-time.
-- Invalid ticket/session always returns authentication/authorization errors.
-- A ticket bound to a live connection cannot be hijacked by a second connection.
+- `peer:start`: host supplies `{ id, draft: { prompt, options } }`.
+- `peer:advance`: host supplies the current `{ id, stage }` to move first → discuss → second → reveal.
+- `peer:stop`: host closes the active question.
+- `peer:vote`: participant supplies `{ id, stage, option }` for the current ballot; `option` is the zero-based option index.
+- `peer:stats`: returns the host's aggregate current/history projection.
 
-## Workshop check-in
+Group distributions are hidden until the reveal threshold is met. Reconnecting does not duplicate a ballot.
 
-Uses the current authenticated Socket.IO session and the existing success/error
-acknowledgment. `state:sync` advertises only `openCheckInRound` (a number or
-`null`). A private create/join/reconnect response also includes the recipient's
-`answeredCheckInRound`; it is not in the public roster.
+### Field Lab
 
-| Event             | Role            | Payload                                                 | Successful acknowledgment data                                                                 |
-| ----------------- | --------------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `check-in:open`   | Host, live only | `{}`                                                    | Host-only aggregate round array; opening twice returns the current round                       |
-| `check-in:list`   | Host            | `{}`                                                    | Host-only aggregate round array                                                                |
-| `check-in:close`  | Host            | `{ round }`                                             | Host-only aggregate round array; a repeat close of an earlier round does not close a later one |
-| `check-in:answer` | Participant     | `{ round, choice }`, one of `ready`, `moreTime`, `help` | `{ round }`; a repeat for the latest answered round acknowledges without altering totals       |
+Public state contains only `lab: null | { round, stage }`. Private projections use the `LabView` contract in `internal/meetup/lab.go`; do not forward one participant's response to another client.
 
-The server stores aggregate options under `{ round, open, ready, moreTime, help }`
-and keeps only the latest answered round on the current participant session.
-This is not identity-proof voting. Returning to setup closes the open round.
-Room end or process exit discards all rounds (limit: 20 per room).
+- Any current seat: `lab:view`.
+- Host: `lab:open`, `lab:dispatch`, optional `lab:rescue`, `lab:reveal`, `lab:close`.
+- Participant: `lab:enroll` or `lab:withdraw` while collecting; non-enrolled participants can offer `lab:help` during trial.
+- Assigned tester: `lab:record` for first trial and `lab:repeat` for verification.
+- Owner: `lab:change` with the fix and retest method.
 
-## Field Lab
+Stages are `collect → trial → repair → closed`. Writes require the exact current round and stage, are first-write-only and derive identity from the authenticated session. Only the original tester can complete verification.
 
-In live mode, public `lab` is either null or `{ round, stage }`. Private acknowledgments use the [LabView contract](../server/src/labProtocol.ts); never forward a response to other sockets. All mutations except open require the exact current round and stage; job writes are first-write-only. A timed-out client should read its view before attempting a new action.
+## Server-Sent Events
 
-- Any authenticated seat: `lab:view` → current role-specific projection, or null.
-- Host: `lab:open` with next round, brief, target (1–3), and replace=true if the prior round is closed. Advance with `lab:dispatch`, optionally `lab:rescue`, then `lab:reveal`, `lab:close`. Stages: collect → trial → repair → closed, or close early.
-- Participant: `lab:enroll` with station, goal, expected, or `lab:withdraw` while collecting. A non-enrolled participant can volunteer via `lab:help` during trial.
-- Assigned tester: `lab:record` or `lab:repeat` with job, verdict (done or stuck), observation. Owner: `lab:change` with job and change. The server determines identity and role from the current socket, never the payload.
+Connect with:
+
+```text
+GET /api/realtime/events?clientId=<uuid>
+```
+
+The stream starts with `connected` and a server-confirmed client ID. Identity is bound by the authenticated RPC, never by URL credentials. A heartbeat comment is sent every 15 seconds. `room:create`, `room:join` and `room:reconnect` require an active stream and return HTTP `400` when that binding is absent or lost.
+
+| Event              | Payload                                                                              |
+| ------------------ | ------------------------------------------------------------------------------------ |
+| `state:sync`       | Participants, phase, current step, pages, check-in/peer/lab badges; no page contents |
+| `content:update`   | `{ entries: Array<[pageId, PageContent                                               | null]> }` |
+| `content:reset`    | `{ pageContents: Array<[pageId, PageContent]> }`                                     |
+| `room:closed`      | `{ reason }`                                                                         |
+| `room:kicked`      | `{}` to the removed client                                                           |
+| `rate:limited`     | `{ windowMs }`                                                                       |
+| `cocreate:summary` | Latest aggregate summary                                                             |
+
+A stalled client cannot block broadcast to other participants. A full queue closes the affected stream, transitions its seat offline and lets the browser reconnect for an authoritative snapshot. Replacement of a client ID closes only the older stream while preserving its room binding; a stale cleanup or overflow cannot remove the replacement.
+
+## Security and persistence constraints
+
+- Production APIs use an explicit allowlist. PocketBase's admin UI and generic collection APIs are disabled.
+- Cross-origin writes return `403`. Non-JSON RPC writes return `415`; oversized bodies return `413`, and truncated declared bodies return `400`.
+- Listening beyond loopback requires an explicit non-default host password. Host passwords are compared in constant time and repeated failures are locked out per IP.
+- Authorization is enforced by the Go `RoomManager`, not by hidden UI controls. Tickets in live use cannot be silently taken over by another tab.
+- Uploads are checked by magic bytes, declared MIME, size, room quota and normalized path. Files are written to a temporary file and atomically renamed.
+- Participant image ownership is fail-closed. A participant cannot submit another person's pending image, revert a host asset or revert an image already referenced by a work/page. Page-image and Excalidraw-file references are protected.
+- Upload completion revalidates the current room, ticket, role, phase and current page before recording ownership.
+- Every mutation is persisted before acknowledgement. A committed in-memory room/client snapshot restores a failed mutation even if a subsequent store read would also fail.
+- Old upload files become deletion candidates before mutation, but are deleted only after the new room state is saved. Startup pruning removes unreferenced leftovers and closed-room directories.
+- Page contents share `32 MiB` and room metadata has a separate `4 MiB` limit. They are persisted in separate SQLite collections with unchanged-content detection. Legacy single-snapshot rooms migrate during startup recovery. Exceeding a budget returns `BAD_REQUEST`; the previous state remains intact.
+- Active room state is stored in PocketBase SQLite and restored on restart. An explicit room end clears durable state before broadcasting closure; a clear failure leaves the host able to retry.
+- Browser storage keeps tickets and Field Lab drafts. These drafts are scoped by user, round, stage and task, and are removed by the application's credential cleanup.

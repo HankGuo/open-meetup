@@ -60,7 +60,7 @@ func DefaultConfigFromEnv() Config {
 		DefaultParticipantsPerRoom:  parseEnvInt("MAX_PARTICIPANTS_PER_ROOM", 50, RoomParticipantLimitMin, RoomParticipantLimitMax),
 		DisconnectGrace:             time.Duration(parseEnvInt("DISCONNECT_GRACE_MS", 300_000, 5_000, 1_800_000)) * time.Millisecond,
 		RoomCleanupInterval:         time.Duration(parseEnvInt("ROOM_CLEANUP_INTERVAL_MS", 30_000, 1_000, 60_000)) * time.Millisecond,
-		MaxPageContentCanvasBytes:   parseEnvInt("MAX_PAGE_CONTENT_CANVAS_BYTES", 8_000_000, 1_000, 50_000_000),
+		MaxPageContentCanvasBytes:   parseEnvInt("MAX_PAGE_CONTENT_CANVAS_BYTES", 8_000_000, 1_000, maxRoomPageContentBytes-2*1024*1024),
 		MaxPageContentTextBytes:     parseEnvInt("MAX_PAGE_CONTENT_TEXT_BYTES", 64_000, 100, 1_000_000),
 		MaxRoomAssetsBytes:          int64(parseEnvInt("MAX_ROOM_ASSETS_BYTES", 268_435_456, 1_048_576, 1_073_741_824)),
 		MaxImageUploadBytes:         int64(parseEnvInt("IMAGE_UPLOAD_MAX_BYTES", 4_000_000, 10_000, 50_000_000)),

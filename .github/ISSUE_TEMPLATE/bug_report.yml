@@ -1,0 +1,70 @@
+name: Bug report
+description: Report a reproducible problem in the LAN workshop workflow
+title: '[Bug]: '
+labels: ['bug']
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for testing Open Meetup. For a vulnerability, use **Security → Report a vulnerability** instead of this public form.
+  - type: input
+    id: commit
+    attributes:
+      label: Commit or version
+      description: Commit SHA, release or source branch you tested
+      placeholder: cd55847 or main
+    validations:
+      required: true
+  - type: input
+    id: runtime
+    attributes:
+      label: Runtime
+      description: Go binary, npm start, or Vite development mode
+      placeholder: Go single binary on macOS arm64
+    validations:
+      required: true
+  - type: textarea
+    id: network
+    attributes:
+      label: LAN and browser setup
+      description: Host OS, participant device/browser, network type and whether internet access was disabled
+      placeholder: macOS host, Android Chrome participant, same Wi-Fi, internet disabled
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction steps
+      description: Include the host and participant actions, RPC endpoint if known, and a minimal synthetic example
+      placeholder: |
+        1. Host creates one showcase page
+        2. Participant joins from a phone
+        3. Participant submits ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+      description: Include the exact error and relevant server/browser logs without tickets or private content
+    validations:
+      required: true
+  - type: textarea
+    id: verification
+    attributes:
+      label: Verification already run
+      description: Commands, unit/integration tests or browser journeys that reproduce the issue
+      placeholder: npm test; node scripts/smoke-entry.cjs
+  - type: checkboxes
+    id: redaction
+    attributes:
+      label: Privacy check
+      options:
+        - label: I removed real tickets, passwords, personal names, private submissions and network secrets from this report.
+          required: true

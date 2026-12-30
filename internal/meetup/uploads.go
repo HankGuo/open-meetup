@@ -72,7 +72,28 @@ func (s *AssetStorage) PutObject(roomID, fileName string, data []byte) error {
 	if err := os.MkdirAll(roomDir, 0o750); err != nil {
 		return err
 	}
-	return os.WriteFile(filePath, data, 0o640)
+	temporary, err := os.CreateTemp(roomDir, ".upload-*")
+	if err != nil {
+		return err
+	}
+	temporaryPath := temporary.Name()
+	defer func() {
+		_ = temporary.Close()
+		_ = os.Remove(temporaryPath)
+	}()
+	if err := temporary.Chmod(0o640); err != nil {
+		return err
+	}
+	if _, err := temporary.Write(data); err != nil {
+		return err
+	}
+	if err := temporary.Sync(); err != nil {
+		return err
+	}
+	if err := temporary.Close(); err != nil {
+		return err
+	}
+	return os.Rename(temporaryPath, filePath)
 }
 
 func (s *AssetStorage) GetObject(roomID, fileName string) (*StoredAsset, error) {
@@ -118,6 +139,52 @@ func (s *AssetStorage) DeleteRoom(roomID string) error {
 		return nil
 	}
 	return os.RemoveAll(roomDir)
+}
+
+func (s *AssetStorage) PruneOrphans(activeRoomID string, keep func(fileName string) bool) error {
+	entries, err := os.ReadDir(s.root)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var errs []error
+	for _, entry := range entries {
+		if !entry.IsDir() || !safeRoomIDPattern.MatchString(entry.Name()) {
+			continue
+		}
+		if entry.Name() != activeRoomID {
+			if err := os.RemoveAll(filepath.Join(s.root, entry.Name())); err != nil {
+				errs = append(errs, err)
+			}
+			continue
+		}
+		roomDir := filepath.Join(s.root, entry.Name())
+		files, err := os.ReadDir(roomDir)
+		if err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		for _, file := range files {
+			if file.IsDir() {
+				continue
+			}
+			if strings.HasPrefix(file.Name(), ".upload-") {
+				if err := os.Remove(filepath.Join(roomDir, file.Name())); err != nil && !errors.Is(err, os.ErrNotExist) {
+					errs = append(errs, err)
+				}
+				continue
+			}
+			if !safeFileNameCI.MatchString(file.Name()) || (keep != nil && keep(file.Name())) {
+				continue
+			}
+			if err := s.DeleteObject(entry.Name(), file.Name()); err != nil {
+				errs = append(errs, err)
+			}
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (s *AssetStorage) GetRoomSizeBytes(roomID string) (int64, error) {

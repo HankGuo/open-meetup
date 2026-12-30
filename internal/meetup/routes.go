@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"math"
 	"net"
 	"net/http"
@@ -46,6 +47,9 @@ func NewService(app core.App, cfg Config, frontendFS fs.FS) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := rooms.PruneOrphanUploads(); err != nil {
+		log.Printf("upload orphan cleanup requires attention: %v", err)
+	}
 	agg := NewCoCreateAggregator(CoCreateConfig{
 		BaseURL: cfg.LLMBaseURL,
 		APIKey:  cfg.LLMAPIKey,
@@ -75,6 +79,11 @@ func Attach(app core.App, cfg *Config, frontendFS fs.FS) {
 		resolvedCfg := DefaultConfigFromEnv()
 		if cfg != nil {
 			resolvedCfg = *cfg
+		}
+		if se.Server != nil {
+			if err := validateServeSecurity(resolvedCfg, se.Server.Addr); err != nil {
+				return err
+			}
 		}
 
 		var err error
@@ -124,6 +133,9 @@ func (s *Service) StartBackgroundTasks() {
 				return
 			case <-ticker.C:
 				cleanup := s.Rooms.CleanupExpired(time.Now())
+				for _, err := range cleanup.Errors {
+					log.Printf("room cleanup persistence error: %v", err)
+				}
 				if len(cleanup.RemovedParticipants) > 0 && len(cleanup.ClosedRooms) == 0 {
 					s.broadcastRoomState()
 				}
@@ -157,6 +169,21 @@ func (s *Service) Shutdown() {
 
 func (s *Service) RegisterRoutes(se *core.ServeEvent) {
 	se.Router.BindFunc(func(e *core.RequestEvent) error {
+		path := e.Request.URL.Path
+		if path == "/_/" || strings.HasPrefix(path, "/_/") {
+			return e.NotFoundError("Not found", nil)
+		}
+		if strings.HasPrefix(path, "/api/") {
+			if !isMeetupAPIPath(path) {
+				return e.NotFoundError("Not found", nil)
+			}
+			if !requestOriginAllowed(e.Request) {
+				return e.JSON(http.StatusForbidden, map[string]any{"error": "Cross-origin requests are not allowed"})
+			}
+			if requiresJSONBody(e.Request) && !isJSONContentType(e.Request.Header.Get("Content-Type")) {
+				return e.JSON(http.StatusUnsupportedMediaType, map[string]any{"error": "Content-Type must be application/json"})
+			}
+		}
 		h := e.Response.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "SAMEORIGIN")
@@ -196,9 +223,17 @@ func (s *Service) RegisterRoutes(se *core.ServeEvent) {
 			if strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/uploads/") || p == "/health" {
 				return e.NotFoundError("Not found", nil)
 			}
+			e.Response.Header().Set("Cache-Control", staticCacheControl(p))
 			return staticHandler(e)
 		})
 	}
+}
+
+func staticCacheControl(requestPath string) string {
+	if strings.HasPrefix(requestPath, "/assets/") {
+		return "public, max-age=31536000, immutable"
+	}
+	return "no-cache"
 }
 
 func (s *Service) handleHealth(e *core.RequestEvent) error {
@@ -211,7 +246,25 @@ func (s *Service) handleHealth(e *core.RequestEvent) error {
 		"socketPingIntervalMs": 10000,
 		"socketPingTimeoutMs":  10000,
 		"llmConfigured":        s.Aggregator.ConfigStatus().Configured,
+		"lanUrls":              lanURLsForRequest(e.Request),
 	})
+}
+
+func lanURLsForRequest(r *http.Request) []string {
+	_, port, err := net.SplitHostPort(r.Host)
+	if err != nil || port == "" {
+		port = "80"
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	ips := getLanIPv4Addresses()
+	urls := make([]string, 0, len(ips))
+	for _, ip := range ips {
+		urls = append(urls, fmt.Sprintf("%s://%s:%s", scheme, ip, port))
+	}
+	return urls
 }
 
 func (s *Service) handleCurrentRoom(e *core.RequestEvent) error {
@@ -363,20 +416,10 @@ func (s *Service) handleRealtimeSSE(e *core.RequestEvent) error {
 
 	ch, unregister := s.Broker.Register(clientID)
 	defer func() {
-		unregister()
-		s.Rooms.OnClientDisconnected(clientID)
-	}()
-
-	// Optional immediate session reconnect via query params.
-	userID := strings.TrimSpace(e.Request.URL.Query().Get("userId"))
-	sessionID := strings.TrimSpace(e.Request.URL.Query().Get("sessionId"))
-	if userID != "" && sessionID != "" {
-		res := s.Rooms.Reconnect(Identity{UserID: userID, SessionID: sessionID}, clientID)
-		if res.Success {
-			s.Broker.JoinRoom(clientID, userID)
-			s.broadcastRoomState()
+		if unregister() {
+			s.Rooms.OnClientDisconnected(clientID)
 		}
-	}
+	}()
 
 	initPayload, _ := json.Marshal(map[string]string{"clientId": clientID})
 	_, _ = fmt.Fprintf(e.Response, "event: connected\ndata: %s\n\n", string(initPayload))
@@ -432,14 +475,25 @@ func (s *Service) handleRPC(e *core.RequestEvent) error {
 		return e.JSON(http.StatusOK, Fail("操作过于频繁，请稍后再试", ErrRateLimited))
 	}
 
-	// Read JSON payload (canvas updates can be up to ~10MB)
 	maxBody := int64(s.Config.MaxPageContentCanvasBytes + 2*1024*1024)
 	if maxBody < 2*1024*1024 {
 		maxBody = 2 * 1024 * 1024
 	}
-	rawBody, err := io.ReadAll(io.LimitReader(e.Request.Body, maxBody))
+	if maxBody > maxRPCJSONBodyBytes {
+		maxBody = maxRPCJSONBodyBytes
+	}
+	if e.Request.ContentLength > maxBody {
+		return e.JSON(http.StatusRequestEntityTooLarge, Fail("请求数据超过大小限制", ErrBadRequest))
+	}
+	rawBody, err := io.ReadAll(io.LimitReader(e.Request.Body, maxBody+1))
 	if err != nil {
 		return e.JSON(http.StatusOK, Fail("无法读取请求数据", ErrBadRequest))
+	}
+	if e.Request.ContentLength >= 0 && int64(len(rawBody)) != e.Request.ContentLength {
+		return e.JSON(http.StatusBadRequest, Fail("请求数据不完整，请重试", ErrBadRequest))
+	}
+	if int64(len(rawBody)) > maxBody {
+		return e.JSON(http.StatusRequestEntityTooLarge, Fail("请求数据超过大小限制", ErrBadRequest))
 	}
 	payload := map[string]any{}
 	if len(strings.TrimSpace(string(rawBody))) > 0 {
@@ -448,8 +502,19 @@ func (s *Service) handleRPC(e *core.RequestEvent) error {
 		}
 	}
 
+	if (action == "room:create" || action == "room:join" || action == "room:reconnect") && (clientID == "" || !s.Broker.HasClient(clientID)) {
+		return e.JSON(http.StatusBadRequest, Fail("请先建立实时连接后再加入", ErrBadRequest))
+	}
 	result := s.dispatchRPC(e.RealIP(), clientID, identity, action, payload)
 	return e.JSON(http.StatusOK, result)
+}
+
+func (s *Service) bindClientRoom(clientID, userID string) bool {
+	if s.Broker.JoinRoom(clientID, userID) {
+		return true
+	}
+	s.Rooms.OnClientDisconnected(clientID)
+	return false
 }
 
 func (s *Service) dispatchRPC(clientIP, clientID string, identity Identity, action string, payload map[string]any) RPCResult {
@@ -480,7 +545,9 @@ func (s *Service) dispatchRPC(clientIP, clientID string, identity Identity, acti
 		}
 		s.RateLimiter.RecordPasswordSuccess(clientIP)
 		if syncData, ok := res.Data.(RoomStateSync); ok && clientID != "" {
-			s.Broker.JoinRoom(clientID, syncData.UserID)
+			if !s.bindClientRoom(clientID, syncData.UserID) {
+				return Fail("实时连接已断开，请重新连接后刷新房间状态", ErrBadRequest)
+			}
 		}
 		return res
 
@@ -494,7 +561,9 @@ func (s *Service) dispatchRPC(clientIP, clientID string, identity Identity, acti
 		res := s.Rooms.JoinRoom(userName, clientID, ticketPtr)
 		if res.Success {
 			if syncData, ok := res.Data.(RoomStateSync); ok && clientID != "" {
-				s.Broker.JoinRoom(clientID, syncData.UserID)
+				if !s.bindClientRoom(clientID, syncData.UserID) {
+					return Fail("实时连接已断开，请重新连接后刷新房间状态", ErrBadRequest)
+				}
 			}
 			s.broadcastRoomState()
 		}
@@ -506,7 +575,9 @@ func (s *Service) dispatchRPC(clientIP, clientID string, identity Identity, acti
 		res := s.Rooms.Reconnect(Identity{UserID: uid, SessionID: sid}, clientID)
 		if res.Success {
 			if syncData, ok := res.Data.(RoomStateSync); ok && clientID != "" {
-				s.Broker.JoinRoom(clientID, syncData.UserID)
+				if !s.bindClientRoom(clientID, syncData.UserID) {
+					return Fail("实时连接已断开，请重新连接后刷新房间状态", ErrBadRequest)
+				}
 			}
 			s.broadcastRoomState()
 		}
@@ -762,7 +833,9 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 	streamMode := e.Request.URL.Query().Get("stream") == "1"
 	if !streamMode {
 		summary := s.Aggregator.Aggregate(e.Request.Context(), room, nil)
-		s.Rooms.SaveCoCreateSummary(room.ID, summary)
+		if err := s.Rooms.SaveCoCreateSummary(room.ID, summary); err != nil {
+			return e.JSON(http.StatusInternalServerError, map[string]any{"error": "保存共创汇总失败，请重试"})
+		}
 		s.Broker.BroadcastRoom("cocreate:summary", summary)
 		return e.JSON(http.StatusOK, summary)
 	}
@@ -781,7 +854,11 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 		_, _ = fmt.Fprintf(e.Response, "event: chunk\ndata: %s\n\n", string(chunk))
 		_ = rc.Flush()
 	})
-	s.Rooms.SaveCoCreateSummary(room.ID, summary)
+	if err := s.Rooms.SaveCoCreateSummary(room.ID, summary); err != nil {
+		_, _ = fmt.Fprintf(e.Response, "event: error\ndata: %s\n\n", `{"error":"保存共创汇总失败，请重试"}`)
+		_ = rc.Flush()
+		return nil
+	}
 	s.Broker.BroadcastRoom("cocreate:summary", summary)
 
 	doneBytes, _ := json.Marshal(summary)

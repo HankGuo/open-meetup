@@ -2,4 +2,8 @@ node_modules
 dist
 .logs
 server/uploads
+.tmp
+coverage
+pb_data
+open-meetup
 package-lock.json

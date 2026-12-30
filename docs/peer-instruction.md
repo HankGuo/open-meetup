@@ -12,8 +12,8 @@
 
 ## 设计与约束
 
-- 服务端执行 **独立作答 → 交换理由 → 再次选择 → 全场对照**。每次推进都校验题次和阶段。每轮限一个会话一票，重连保持去重；这不是一人一票的选举系统。每场最多 12 题。停止本题或返回编辑会中断未公布的题。关闭房间或重启进程即清空。
-- 投票使用单独的 Socket.IO 回执，不推送全房成员列表。仅主持人打开面板且正在投票时才会周期性查询总数。票数分布在公布前不会进入客户端快照或主持人统计。任一轮不足 3 票则两轮均隐藏、不导出。阈值是产品保护措施，不是数学匿名保证；信任本机服务的操作者，勿收集敏感话题。
+- 服务端执行 **独立作答 → 交换理由 → 再次选择 → 全场对照**。每次推进都校验题次和阶段。每轮限一个会话一票，重连保持去重；这不是一人一票的选举系统。每场最多 12 题。停止本题或返回编辑会中断未公布的题。主动关房会清空；意外重启后从 SQLite 恢复。
+- 投票使用单独的 JSON RPC 回执，不推送全房成员列表。仅主持人打开面板且正在投票时才会周期性查询总数。票数分布在公布前不会进入客户端快照或主持人统计。任一轮不足 3 票则两轮均隐藏、不导出。阈值是产品保护措施，不是数学匿名保证；信任本机服务的操作者，勿收集敏感话题。
 - 只按每轮的实际票数计算占比。不保存选项与会话的对应表，不声称有个人轨迹、出勤证明或培训增益。用户自行加载的链接、图片可能访问外网；默认界面不再请求 Google Fonts。
 
 ## 依据
@@ -23,17 +23,18 @@
 
 ## Reproduce locally
 
-Use Node 20+, npm 10+ and a Chromium installation. The browser suite uses optional Playwright, not a runtime dependency.
+Use Go 1.27.5, Node 22+, npm 10+ and a Chromium installation. Playwright is a development dependency, not a runtime dependency.
 
 ```bash
 npm ci
+npx playwright install chromium
 npm test
 npm run lint
 node scripts/profile-peer.cjs
-npm install --no-save --package-lock=false playwright
-export CHROMIUM_PATH=/path/to/chromium
 node scripts/smoke-peer.cjs
 node scripts/smoke-outcomes.cjs
 ```
+
+Set `CHROMIUM_PATH` when using an existing compatible Chromium executable.
 
 The microbenchmark validates 2,400 accepted votes (100 synthetic sessions × 12 questions × 2 ballots), in process only. It excludes the browser, network, admission and rendering. The browser smoke uses a real compiled client and server, one host and three separate mobile-sized sessions. It checks keyboard input, distribution suppression, reveal math, CSV contents and external HTTP requests. It does not substitute for testing actual venue Wi-Fi.

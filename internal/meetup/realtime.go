@@ -13,12 +13,13 @@ type SSEMessage struct {
 }
 
 type sseClient struct {
-	id     string
-	ch     chan SSEMessage
-	closed bool
-	mu     sync.Mutex
-	inRoom bool
-	userID string
+	id       string
+	ch       chan SSEMessage
+	closed   bool
+	replaced bool
+	mu       sync.Mutex
+	inRoom   bool
+	userID   string
 }
 
 func (c *sseClient) send(msg SSEMessage) bool {
@@ -59,7 +60,7 @@ func NewRealtimeBroker() *RealtimeBroker {
 }
 
 // Register creates or replaces an SSE client channel.
-func (b *RealtimeBroker) Register(clientID string) (<-chan SSEMessage, func()) {
+func (b *RealtimeBroker) Register(clientID string) (<-chan SSEMessage, func() bool) {
 	c := &sseClient{
 		id: clientID,
 		ch: make(chan SSEMessage, 64),
@@ -69,29 +70,41 @@ func (b *RealtimeBroker) Register(clientID string) (<-chan SSEMessage, func()) {
 	if old, exists := b.clients[clientID]; exists {
 		c.inRoom = old.inRoom
 		c.userID = old.userID
+		old.replaced = true
 		old.close()
 	}
 	b.clients[clientID] = c
 	b.mu.Unlock()
 
-	unregister := func() {
-		b.mu.Lock()
-		if cur, exists := b.clients[clientID]; exists && cur == c {
-			delete(b.clients, clientID)
-		}
-		b.mu.Unlock()
-		c.close()
+	var once sync.Once
+	disconnectSeat := false
+	unregister := func() bool {
+		once.Do(func() {
+			b.mu.Lock()
+			current, exists := b.clients[clientID]
+			if exists && current == c {
+				delete(b.clients, clientID)
+				disconnectSeat = true
+			} else if !exists && !c.replaced {
+				disconnectSeat = true
+			}
+			b.mu.Unlock()
+			c.close()
+		})
+		return disconnectSeat
 	}
 	return c.ch, unregister
 }
 
-func (b *RealtimeBroker) JoinRoom(clientID, userID string) {
+func (b *RealtimeBroker) JoinRoom(clientID, userID string) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if c, ok := b.clients[clientID]; ok {
 		c.inRoom = true
 		c.userID = userID
+		return true
 	}
+	return false
 }
 
 func (b *RealtimeBroker) LeaveRoom(clientID string) {
@@ -120,8 +133,8 @@ func (b *RealtimeBroker) SendToClient(clientID, event string, payload any) {
 	b.mu.RLock()
 	c := b.clients[clientID]
 	b.mu.RUnlock()
-	if c != nil {
-		c.send(SSEMessage{Event: event, Data: data})
+	if c != nil && !c.send(SSEMessage{Event: event, Data: data}) {
+		b.closeClient(c)
 	}
 }
 
@@ -142,8 +155,19 @@ func (b *RealtimeBroker) BroadcastRoom(event string, payload any) {
 	b.mu.RUnlock()
 
 	for _, c := range targets {
-		c.send(msg)
+		if !c.send(msg) {
+			b.closeClient(c)
+		}
 	}
+}
+
+func (b *RealtimeBroker) closeClient(client *sseClient) {
+	b.mu.Lock()
+	if current, ok := b.clients[client.id]; ok && current == client {
+		delete(b.clients, client.id)
+		client.close()
+	}
+	b.mu.Unlock()
 }
 
 func (b *RealtimeBroker) KickClient(clientID string) {
@@ -158,8 +182,17 @@ func (b *RealtimeBroker) KickClient(clientID string) {
 	}
 	b.mu.Unlock()
 	if c != nil {
-		c.send(SSEMessage{Event: "room:kicked", Data: []byte(`{}`)})
+		if !c.send(SSEMessage{Event: "room:kicked", Data: []byte(`{}`)}) {
+			b.closeClient(c)
+		}
 	}
+}
+
+func (b *RealtimeBroker) HasClient(clientID string) bool {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	_, ok := b.clients[clientID]
+	return ok
 }
 
 func (b *RealtimeBroker) ActiveClientCount() int {

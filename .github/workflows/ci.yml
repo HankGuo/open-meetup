@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  build-and-test:
+  build-test-and-browser:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
 
@@ -25,14 +25,29 @@ jobs:
           cache: npm
           cache-dependency-path: package-lock.json
 
-      - name: Install client dependencies
-        run: npm ci --workspace client --ignore-scripts --no-audit --no-fund
+      - name: Install locked workspace dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
 
-      - name: Run client unit tests
-        run: npm run test --workspace client
+      - name: Audit production npm dependencies
+        run: npm audit --omit=dev
 
-      - name: Build embedded React SPA (client/dist)
-        run: npm run build --workspace client
+      - name: Check JavaScript and TypeScript lint
+        run: npm run lint
+
+      - name: Check formatting
+        run: npm run format
+
+      - name: Check local documentation links
+        run: npm run test:docs
+
+      - name: Run client unit tests with coverage
+        run: npm run test:client:coverage
+
+      - name: Build Node compatibility server and React SPA
+        run: npm run build:workspaces
+
+      - name: Run Node compatibility integration tests
+        run: npm run test:server
 
       - uses: actions/setup-go@v5
         with:
@@ -41,7 +56,7 @@ jobs:
 
       - name: Check Go formatting
         run: |
-          unformatted=$(gofmt -l .)
+          unformatted=$(gofmt -l main.go embed.go internal)
           if [ -n "$unformatted" ]; then
             echo "::error::Unformatted Go files:"
             echo "$unformatted"
@@ -49,13 +64,28 @@ jobs:
           fi
 
       - name: Go vet
-        run: go vet ./...
+        run: go vet . ./internal/...
 
-      - name: Go unit, race & 50-client tests
-        run: go test -race ./...
+      - name: Scan Go dependencies with OSV
+        run: go run github.com/google/osv-scanner/cmd/osv-scanner@v1.9.2 scan -L go.mod --config osv-scanner.toml
+
+      - name: Go unit, integration and race tests with coverage
+        run: npm run test:go:coverage
 
       - name: Build single PocketBase binary
         run: CGO_ENABLED=0 go build -ldflags="-s -w" -o open-meetup .
 
-      - name: Live 50-client single-binary smoke & memory check
+      - name: Install Chromium for browser acceptance tests
+        run: npx playwright install --with-deps chromium
+
+      - name: Run entry, outcomes, showcase, peer and trial-lab browser journeys
+        run: npm run test:e2e:run
+
+      - name: Measure large-canvas join and ballot latency
+        run: npm run test:performance
+
+      - name: Run live 50-client single-binary smoke and memory check
         run: node scripts/smoke-50-clients.cjs --binary ./open-meetup --count 50
+
+      - name: Verify third-party notices are current
+        run: npm run licenses && git diff --exit-code -- THIRD_PARTY_NOTICES.md

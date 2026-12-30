@@ -1,78 +1,82 @@
 # Contributing
 
-Thanks for helping. Open Meetup runs in front of real audiences, so please keep
-the "host controls the room" contract intact.
+Open Meetup runs in front of real workshop participants. Preserve the host-controlled, single-room and LAN-first contracts, and prove every change through the relevant test layer.
 
-## Setup
+## Set up
 
 ```bash
 git clone https://github.com/HankGuo/open-meetup.git
 cd open-meetup
-npm run install:all
-npm run build
-npm start
-```
-
-`npm run install:all` installs the root, `server/` and `client/` workspaces.
-The client is a Vite app; the server is a Node + Socket.IO process.
-
-## Before a PR
-
-```bash
-npm test        # builds, then runs the server and client test suites
-npm run lint    # eslint
-npm run format  # prettier --check
-```
-
-CI runs all three on every push, installs with `npm ci` from the committed
-lockfile, and enforces `prettier` formatting.
-
-## Browser smoke test
-
-After `npm test` builds both workspaces, run the optional Playwright smoke
-in a local development checkout. These tools are not required at runtime:
-
-```bash
-npm install --no-save --package-lock=false playwright@1.66.0
+npm ci
 npx playwright install chromium
-node scripts/smoke-outcomes.cjs
+npm run build
 ```
 
-Set `CHROMIUM_PATH` instead of installing a browser to use a compatible
-local executable. The test starts an isolated, loopback-only production
-server, creates host and attendee browser contexts, runs a check-in at a phone viewport using the keyboard, submits a link, leaves
-early, checks both downloaded aggregate CSVs and closes the room.
+Requirements are Go `1.27.5`, Node.js `22` and npm `10+`. FFmpeg is needed only for regenerating the video.
 
-## Layout
+Start the production runtime:
 
-- `server/` — Socket.IO server, room state, asset storage (Node + TypeScript).
-- `client/` — React + Vite front end.
-- `scripts/` — CLI helpers, including the bulk-join simulator.
+```bash
+npm start -- --host-password='local-development-secret'
+```
+
+Or use Go API + Vite hot reload:
+
+```bash
+npm start -- --dev --host-password='local-development-secret'
+```
+
+## Before a pull request
+
+```bash
+npm test
+npm run test:client:coverage
+npm run test:go:coverage
+npm run test:e2e:load
+npm run lint
+npm run format
+```
+
+CI runs the same unit, integration, race, browser and load checks on Ubuntu. Do not lower coverage thresholds or remove a failing scenario to obtain a green result.
+
+Add or extend tests in the layer that owns the behavior:
+
+- `internal/meetup/*_test.go` — room rules, authorization, persistence, uploads, SSE and Go race safety.
+- `client/src/**/*.test.ts(x)` — browser-independent state, protocol, validation and component behavior.
+- `server/test/*.test.js` — changes to the legacy Node compatibility implementation.
+- `scripts/smoke-*.cjs` — real user journeys that require multiple browser contexts, downloads or process restarts.
 
 ## Design rules
 
-- **The host drives the room.** Advancing, resetting and ending a session are
-  host-only actions. If you add a host capability, enforce it server-side — a
-  client-side check is not a control.
-- **Rooms are isolated.** State from one room must never reach another. If you
-  touch the room manager or the store, extend `server/test/room-manager.test.js`
-  and `memory-store.test.js` first.
-- **CORS stays closed by default.** `CORS_ALLOW_ORIGIN` is an explicit opt-in
-  for public reverse-proxy deployments. Do not add a wildcard default.
-- **Offline-first means LAN-first.** The system must keep working with no
-  internet. Do not add a required cloud dependency.
-- Keep the client dependency-light; the whole point is that a venue can run it
-  on a laptop and a local switch.
+- **The host drives the room.** Enforce host-only actions in Go; client-side checks are presentation only.
+- **One active room.** Do not introduce public multi-tenancy or concurrent-room assumptions.
+- **LAN-first means offline-capable.** Do not add a required cloud service, CDN font, remote image or third-party script.
+- **Tickets survive transient failures.** Clear a stored ticket only after the server confirms it is invalid.
+- **Private data stays projected.** Field Lab notes and individual choices must not leak into public broadcasts or aggregate CSVs.
+- **Uploads stay bounded.** Preserve magic-byte checks, path normalization, size limits and per-room quotas.
+- **Realtime updates stay lean.** Avoid broadcasting large canvas contents with routine roster changes.
+- **Recovery is intentional.** Persist mutations that must survive restart, and test the restart when changing them.
+
+See [Development and testing](./docs/DEVELOPMENT.md) for architecture, coverage and individual commands, and [API.md](./docs/API.md) for protocol contracts.
+
+## Documentation and demo assets
+
+Update documentation when behavior, configuration or privacy contracts change. Regenerate visible demo assets after changing the primary workflow:
+
+```bash
+npm run demo:record
+```
+
+The script records the real Go + React workflow with synthetic data and writes nine screenshots plus an MP4 under `docs/media/`.
 
 ## Commit messages
 
-Use conventional prefixes, e.g. `feat:`, `fix:`, `docs:`, `test:`, `refactor:`.
-One logical change per commit.
+Use conventional prefixes such as `feat:`, `fix:`, `test:`, `docs:`, `refactor:` and `chore:`. Keep one logical change per commit and include the verification result in the pull-request description.
 
-## Reporting security issues
+## Security reports
 
-Please follow [SECURITY.md](./SECURITY.md) instead of opening a public issue.
+Follow [SECURITY.md](./SECURITY.md) instead of opening a public issue for a vulnerability.
 
 ## License
 
-MIT — see [LICENSE](./LICENSE).
+Contributions are licensed under [MIT](./LICENSE).

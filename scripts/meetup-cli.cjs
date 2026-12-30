@@ -13,10 +13,10 @@ const PID_FILE = path.join(ROOT_DIR, '.open-meetup.pid');
 const LOG_DIR = path.join(ROOT_DIR, '.logs');
 const SERVER_LOG_FILE = path.join(LOG_DIR, 'server.log');
 const CLIENT_LOG_FILE = path.join(LOG_DIR, 'client.log');
-const SERVER_DIR = path.join(ROOT_DIR, 'server');
 const CLIENT_DIR = path.join(ROOT_DIR, 'client');
-const SERVER_DIST_ENTRY = path.join(SERVER_DIR, 'dist', 'index.js');
 const CLIENT_DIST_DIR = path.join(CLIENT_DIR, 'dist');
+const BINARY_ENTRY = path.join(ROOT_DIR, 'open-meetup');
+const DEV_DATA_DIR = path.join(ROOT_DIR, '.tmp', 'dev-data');
 
 const NPM_CMD = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 
@@ -35,7 +35,7 @@ function printHelp() {
 start 选项:
   --host-password <pwd>  主持人口令（不传则自动生成强口令并在启动后展示）
   --port <port>          访问端口（默认: 8080）
-  --dev                  开发者模式：ts-node-dev + Vite dev server（不构建，热更新）
+  --dev                  开发者模式：Go API + Vite 热更新（首次自动构建）
   --force-build          生产模式下忽略已有构建产物，强制重新构建
   -h, --help             显示帮助
 
@@ -58,14 +58,14 @@ function parseStartOptions(argv) {
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
-    if (arg === '--host-password') {
-      options.hostPassword = (argv[i + 1] || '').trim();
-      i += 1;
+    if (arg === '--host-password' || arg.startsWith('--host-password=')) {
+      options.hostPassword = (
+        arg === '--host-password' ? argv[++i] || '' : arg.slice('--host-password='.length)
+      ).trim();
       continue;
     }
-    if (arg === '--port') {
-      options.clientPort = (argv[i + 1] || '').trim();
-      i += 1;
+    if (arg === '--port' || arg.startsWith('--port=')) {
+      options.clientPort = (arg === '--port' ? argv[++i] || '' : arg.slice('--port='.length)).trim();
       continue;
     }
     if (arg === '--dev') {
@@ -167,9 +167,9 @@ function runDetachedNpm(cwd, args, env, logFile) {
   return child.pid;
 }
 
-function runDetachedNode(entryPath, env, logFile) {
+function runDetachedBinary(args, env, logFile) {
   const outFd = fs.openSync(logFile, 'a');
-  const child = spawn(process.execPath, [entryPath], {
+  const child = spawn(BINARY_ENTRY, args, {
     cwd: ROOT_DIR,
     env: { ...process.env, ...env },
     detached: true,
@@ -332,7 +332,7 @@ async function startProdCommand(options) {
 
   const needBuild =
     options.forceBuild ||
-    !fs.existsSync(SERVER_DIST_ENTRY) ||
+    !fs.existsSync(BINARY_ENTRY) ||
     !fs.existsSync(path.join(CLIENT_DIST_DIR, 'index.html'));
   if (needBuild) {
     buildProd();
@@ -344,18 +344,10 @@ async function startProdCommand(options) {
   fs.writeFileSync(SERVER_LOG_FILE, '', 'utf8');
 
   const hostPassword = options.hostPassword || generatePassword();
-  const serverPid = runDetachedNode(
-    SERVER_DIST_ENTRY,
+  const serverPid = runDetachedBinary(
+    ['serve', `--http=0.0.0.0:${options.clientPort}`, `--host-password=${hostPassword}`],
     {
-      NODE_ENV: 'production',
-      HOST: '0.0.0.0',
-      PORT: options.clientPort,
-      HOST_PASSWORD: hostPassword,
-      CLIENT_DIST_PATH: CLIENT_DIST_DIR,
-      ROOM_RECOVERY_DIR:
-        process.env.ROOM_RECOVERY_DIR === 'off'
-          ? ''
-          : process.env.ROOM_RECOVERY_DIR || path.join(os.homedir(), '.open-meetup'),
+      OPEN_MEETUP_DATA_DIR: process.env.OPEN_MEETUP_DATA_DIR || path.join(os.homedir(), '.open-meetup'),
     },
     SERVER_LOG_FILE,
   );
@@ -373,10 +365,10 @@ async function startProdCommand(options) {
     clientPort: Number(options.clientPort),
   });
 
-  const lanIp = getLanIp(process.env.ROOM_RECOVERY_DIR !== 'off');
+  const lanIp = getLanIp(true);
   const shareUrl = `http://${lanIp}:${options.clientPort}`;
 
-  console.log('Open Meetup 已启动（生产模式，单端口）。');
+  console.log('Open Meetup 已启动（Go 单二进制，局域网单端口）。');
   console.log(`访问地址: ${shareUrl}`);
   console.log(`主持人口令: ${hostPassword}`);
   console.log('查看日志: npm run logs');
@@ -389,6 +381,9 @@ async function startProdCommand(options) {
 
 async function startDevCommand(options) {
   ensureDependencies();
+  if (!fs.existsSync(BINARY_ENTRY) || !fs.existsSync(path.join(CLIENT_DIST_DIR, 'index.html'))) {
+    buildProd();
+  }
 
   await stopCommand({ silent: true });
 
@@ -397,21 +392,16 @@ async function startDevCommand(options) {
   fs.writeFileSync(CLIENT_LOG_FILE, '', 'utf8');
 
   const hostPassword = options.hostPassword || '12345678';
-  const serverPid = runDetachedNpm(
-    SERVER_DIR,
-    ['run', 'dev'],
-    {
-      HOST: '0.0.0.0',
-      PORT: '3001',
-      HOST_PASSWORD: hostPassword,
-    },
+  const serverPid = runDetachedBinary(
+    ['serve', '--http=127.0.0.1:8090', `--host-password=${hostPassword}`],
+    { OPEN_MEETUP_DATA_DIR: DEV_DATA_DIR },
     SERVER_LOG_FILE,
   );
 
   const clientPid = runDetachedNpm(
     CLIENT_DIR,
     ['run', 'dev', '--', '--host', '0.0.0.0', '--port', options.clientPort],
-    {},
+    { PORT: '8090' },
     CLIENT_LOG_FILE,
   );
 
@@ -433,7 +423,7 @@ async function startDevCommand(options) {
     clientPort: Number(options.clientPort),
   });
 
-  const lanIp = getLanIp();
+  const lanIp = getLanIp(true);
   const shareUrl = `http://${lanIp}:${options.clientPort}`;
 
   console.log('Open Meetup 已启动（开发者模式，Vite dev server）。');

@@ -85,6 +85,7 @@ interface ContentResetEvent {
 
 export function MeetingProvider({ children }: MeetingProviderProps) {
   const sessionRef = useRef<SessionCredentials | null>(null);
+  const identityEpochRef = useRef(0);
   const reconnectingRef = useRef(false);
 
   const socket = useMemo(() => initSocket(), []);
@@ -131,6 +132,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   }, []);
 
   const clearSession = useCallback(() => {
+    identityEpochRef.current += 1;
     sessionRef.current = null;
     socket.setAuth(null);
     setMyUserId('');
@@ -148,7 +150,10 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
   );
 
   const applySyncData = useCallback(
-    (data: RoomSyncData) => {
+    (data: RoomSyncData, expectedEpoch?: number) => {
+      if (expectedEpoch !== undefined && expectedEpoch !== identityEpochRef.current) {
+        return false;
+      }
       setRoomCode(data.roomCode || '');
       setTitle(data.title);
       setOpenCheckInRound(data.openCheckInRound);
@@ -170,6 +175,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
         sessionId: data.sessionId,
       });
       setError(null);
+      return true;
     },
     [persistSession],
   );
@@ -230,6 +236,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
 
     reconnectingRef.current = true;
     setIsReconnecting(true);
+    const expectedEpoch = identityEpochRef.current;
 
     const response = (await safeEmit(
       'room:reconnect',
@@ -242,7 +249,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
     }
 
     if (response.success) {
-      applySyncData(response.data);
+      applySyncData(response.data, expectedEpoch);
     } else {
       handleReconnectFailure(response.error);
     }
@@ -258,6 +265,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
         return false;
       }
 
+      const expectedEpoch = identityEpochRef.current;
       const response = (await safeEmit('room:create', {
         userName,
         title,
@@ -272,7 +280,9 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
         return false;
       }
 
-      applySyncData(response.data);
+      if (!applySyncData(response.data, expectedEpoch)) {
+        return false;
+      }
       if (response.data.ticket) {
         try {
           localStorage.setItem(STORAGE_KEYS.ticket, response.data.ticket);
@@ -290,6 +300,7 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
         return false;
       }
 
+      const expectedEpoch = identityEpochRef.current;
       const response = (await safeEmit('room:join', {
         userName,
         ticket,
@@ -302,7 +313,9 @@ export function MeetingProvider({ children }: MeetingProviderProps) {
         return false;
       }
 
-      applySyncData(response.data);
+      if (!applySyncData(response.data, expectedEpoch)) {
+        return false;
+      }
       if (response.data.ticket) {
         try {
           localStorage.setItem(STORAGE_KEYS.ticket, response.data.ticket);

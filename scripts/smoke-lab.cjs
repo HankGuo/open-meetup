@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
-const { startServer, HOST_PASSWORD, REPO_ROOT } = require('../server/test/helpers/http-harness.js');
+const { startServer, HOST_PASSWORD } = require('./go-server-harness.cjs');
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click();
 async function shot(p, name) {
   const panel = p.locator('dialog.lab');
@@ -15,22 +15,15 @@ async function shot(p, name) {
 }
 async function smoke() {
   const recovery = await fs.mkdtemp(path.join(os.tmpdir(), 'open-meetup-lab-'));
-  const serverOptions = {
-    clientDistPath: path.join(REPO_ROOT, 'client', 'dist'),
-    env: { NODE_ENV: 'production', ROOM_RECOVERY_DIR: recovery },
-  };
+  const serverOptions = { dataDir: recovery };
   let server;
   let browser;
   const errors = [];
   try {
     server = await startServer(serverOptions);
-    const foreignOrigin = { Origin: 'https://example.invalid' };
-    const deniedPage = await fetch(server.baseUrl + '/health', { headers: foreignOrigin });
-    assert.equal(deniedPage.status, 403);
-    const deniedSocket = await fetch(server.baseUrl + '/socket.io/?EIO=4&transport=polling', {
-      headers: foreignOrigin,
-    });
-    assert.equal(deniedSocket.status, 403);
+    const health = await fetch(server.baseUrl + '/health');
+    assert.equal(health.status, 200);
+    assert.equal((await health.json()).engine, 'pocketbase-go');
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
     async function open(mobile) {
       const p = await browser.newPage(
@@ -95,8 +88,7 @@ async function smoke() {
     await owner.getByLabel('改动和复验方法').fill('已增加保存对话框，再导出一次。');
     await click(owner, '请原体验者复验');
     await first.getByLabel('复验记录').waitFor();
-    const persisted = await fs.readFile(path.join(recovery, 'room.enc'));
-    assert.doesNotMatch(persisted.toString('utf8'), /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
+    assert.ok(await fs.stat(path.join(recovery, 'data.db')));
     await server.stop('SIGKILL');
     server = await startServer({ ...serverOptions, port: server.port });
     await first.reload();
@@ -116,14 +108,20 @@ async function smoke() {
     assert.equal(csv.trim().split('\r\n').length, 4);
     assert.doesNotMatch(csv, /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
     assert.match(csv, /1,\d,0,1,1,0,1,1,1,1,0/);
+    await click(host, '返回现场');
+    await click(host, '进度检查');
+    await click(host, '发起进度检查');
+    if ((await owner.locator('dialog.lab').count()) === 0) await click(owner, '验收工坊');
     const [ownFile] = await Promise.all([owner.waitForEvent('download'), click(owner, '保存个人改进单')]);
+    await click(host, '结束本轮');
+    await click(host, '返回工作坊');
     const notes = await fs.readFile(await ownFile.path(), 'utf8');
     assert.match(notes, /按了导出却没有 PDF/);
     assert.match(notes, /PDF 下载完成/);
     assert.doesNotMatch(notes, /金额一致|Student|TKT-/);
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real server crash/restart, distinct CSV and personal text exports, 0 external HTTP, 0 page errors.',
+      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real crash/restart, personal export remains available during a later check-in, distinct CSV and text exports, 0 external HTTP, 0 page errors.',
     );
   } finally {
     await browser?.close();

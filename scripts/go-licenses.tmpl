@@ -1,0 +1,9 @@
+{{- range . }}
+## {{ .Name }} @ {{ .Version }}
+
+License: {{ .LicenseName }}
+Source: {{ .LicenseURL }}
+
+{{ .LicenseText }}
+
+{{ end }}

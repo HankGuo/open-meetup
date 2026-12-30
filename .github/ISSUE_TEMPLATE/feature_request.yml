@@ -1,0 +1,39 @@
+name: Feature request
+description: Propose an improvement for an in-person LAN workshop
+title: '[Feature]: '
+labels: ['enhancement']
+body:
+  - type: textarea
+    id: scenario
+    attributes:
+      label: Workshop scenario
+      description: Who is in the room, what activity are they doing and what currently blocks them?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+      description: Describe the positive flow, failure behavior and boundary cases
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Current workaround and alternatives
+  - type: checkboxes
+    id: scope
+    attributes:
+      label: LAN scope check
+      options:
+        - label: This proposal works on a trusted LAN without requiring a public cloud service or public multi-tenancy.
+          required: true
+        - label: I included the required host controls, privacy behavior and offline fallback.
+          required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance evidence
+      description: Which unit, integration, browser or load tests would prove this works?
+    validations:
+      required: true

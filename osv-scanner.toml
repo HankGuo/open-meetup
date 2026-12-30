@@ -1,0 +1,6 @@
+GoVersionOverride = "1.27.5"
+
+[[IgnoredVulns]]
+id = "GHSA-q7pp-wcgr-pffx"
+ignoreUntil = 2027-03-31
+reason = "Open Meetup validates magic bytes and accepts only PNG/JPEG/GIF/WebP/AVIF/BMP/SVG; TIFF never reaches imaging decode in the core upload path. Review before enabling new formats."

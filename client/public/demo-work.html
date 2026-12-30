@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>邻桌示例作品 · 午餐报销单</title>
+    <style>
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        min-height: 100vh;
+        display: grid;
+        place-items: center;
+        padding: 28px;
+        background: #edf4f1;
+        color: #173d37;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      }
+      main {
+        width: min(680px, 100%);
+        padding: 32px;
+        border: 1px solid #c7d9d3;
+        border-radius: 20px;
+        background: #fbfdfc;
+        box-shadow: 0 18px 50px #173d3714;
+      }
+      .eyebrow {
+        margin: 0 0 8px;
+        color: #327e70;
+        font-size: 12px;
+        font-weight: 700;
+        letter-spacing: 0.12em;
+      }
+      h1 {
+        margin: 0;
+        font-size: clamp(26px, 5vw, 38px);
+        letter-spacing: -0.04em;
+      }
+      .status {
+        display: inline-flex;
+        margin: 18px 0 26px;
+        padding: 6px 10px;
+        border-radius: 6px;
+        background: #dff2e8;
+        color: #216849;
+        font-size: 13px;
+        font-weight: 700;
+      }
+      dl {
+        margin: 0;
+      }
+      div {
+        display: flex;
+        justify-content: space-between;
+        gap: 24px;
+        padding: 13px 0;
+        border-bottom: 1px solid #dfe9e5;
+      }
+      dt {
+        color: #56716b;
+      }
+      dd {
+        margin: 0;
+        font-weight: 650;
+        text-align: right;
+        font-variant-numeric: tabular-nums;
+      }
+      .total dd {
+        color: #167b6c;
+        font-size: 25px;
+      }
+      footer {
+        margin-top: 24px;
+        color: #56716b;
+        font-size: 13px;
+        line-height: 1.7;
+      }
+      @media (max-width: 480px) {
+        body {
+          padding: 12px;
+        }
+        main {
+          padding: 22px;
+        }
+        div {
+          gap: 12px;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p class="eyebrow">OPEN MEETUP · LOCAL EXAMPLE</p>
+      <h1>午餐小票 → 报销单</h1>
+      <span class="status">日期与金额已核对</span>
+      <dl>
+        <div>
+          <dt>消费日期</dt>
+          <dd>2026-12-31</dd>
+        </div>
+        <div>
+          <dt>商户</dt>
+          <dd>邻桌食堂</dd>
+        </div>
+        <div>
+          <dt>费用类别</dt>
+          <dd>团队工作餐</dd>
+        </div>
+        <div>
+          <dt>支付方式</dt>
+          <dd>现场扫码</dd>
+        </div>
+        <div class="total">
+          <dt>报销金额</dt>
+          <dd>¥ 26.00</dd>
+        </div>
+      </dl>
+      <footer>
+        这是随 Open Meetup 单二进制提供的本地示例作品，用于演示 URL 提交和共享展示。页面不请求任何外部资源。
+      </footer>
+    </main>
+  </body>
+</html>

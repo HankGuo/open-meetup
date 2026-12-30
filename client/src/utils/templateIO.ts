@@ -5,6 +5,9 @@ import { LayoutTemplate, MeetingPageDefinition, PageContent } from '../types';
 
 export const TEMPLATE_ENTRY = 'template.json';
 export const TEMPLATE_ASSET_PREFIX = 'assets/';
+export const MAX_TEMPLATE_ARCHIVE_BYTES = 64 * 1024 * 1024;
+export const MAX_TEMPLATE_ENTRIES = 128;
+export const MAX_TEMPLATE_UNCOMPRESSED_BYTES = 128 * 1024 * 1024;
 
 export interface TemplatePreview {
   name: string | null;
@@ -95,6 +98,9 @@ function extractInlineAsset(dataUrl: string): { mimeType: string; data: Uint8Arr
 
 /** 读取模板 ZIP：校验 template.json、统计预览信息 */
 export async function readTemplateZip(file: File): Promise<ParsedTemplateZip> {
+  if (file.size > MAX_TEMPLATE_ARCHIVE_BYTES) {
+    throw new TemplateReadError('模板 ZIP 不能超过 64 MiB。');
+  }
   let zip: JSZip;
   try {
     zip = await JSZip.loadAsync(file);
@@ -102,6 +108,9 @@ export async function readTemplateZip(file: File): Promise<ParsedTemplateZip> {
     throw new TemplateReadError('无法读取模板文件，请确认为有效的 ZIP 格式。');
   }
 
+  if (Object.values(zip.files).filter((entry) => !entry.dir).length > MAX_TEMPLATE_ENTRIES) {
+    throw new TemplateReadError('模板 ZIP 文件项不能超过 128 个。');
+  }
   const templateFile = zip.file(TEMPLATE_ENTRY);
   if (!templateFile) {
     throw new TemplateReadError('无效的模板 ZIP：缺少 template.json。');
@@ -109,16 +118,21 @@ export async function readTemplateZip(file: File): Promise<ParsedTemplateZip> {
 
   let parsed: LayoutTemplate;
   try {
-    parsed = JSON.parse(await templateFile.async('text')) as LayoutTemplate;
-  } catch {
+    const raw = await templateFile.async('text');
+    if (new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024) {
+      throw new TemplateReadError('template.json 不能超过 2 MiB。');
+    }
+    parsed = JSON.parse(raw) as LayoutTemplate;
+  } catch (error) {
+    if (error instanceof TemplateReadError) throw error;
     throw new TemplateReadError('template.json 解析失败，文件可能已损坏。');
   }
 
   if (!parsed || parsed.version !== 1 || !Array.isArray(parsed.pages)) {
     throw new TemplateReadError('模板版本不受支持，请用最新版 Open Meetup 重新导出。');
   }
-  if (parsed.pages.length === 0) {
-    throw new TemplateReadError('该模板没有任何页面，无法导入。');
+  if (parsed.pages.length === 0 || parsed.pages.length > 30) {
+    throw new TemplateReadError('模板页数必须在 1 到 30 页之间。');
   }
 
   let assetCount = 0;
@@ -215,8 +229,8 @@ export async function resolveTemplateAssets(
     return template;
   }
 
-  // 预读 ZIP 中全部素材
   const assetCache = new Map<string, Uint8Array>();
+  let uncompressedBytes = 0;
   const assetsFolder = zip.folder('assets');
   if (assetsFolder) {
     const assetFiles: Array<{ name: string; file: JSZip.JSZipObject }> = [];
@@ -226,7 +240,12 @@ export async function resolveTemplateAssets(
       }
     });
     for (const { name, file } of assetFiles) {
-      assetCache.set(`${TEMPLATE_ASSET_PREFIX}${name}`, await file.async('uint8array'));
+      const data = await file.async('uint8array');
+      uncompressedBytes += data.byteLength;
+      if (uncompressedBytes > MAX_TEMPLATE_UNCOMPRESSED_BYTES) {
+        throw new TemplateReadError('模板素材累计解压后不能超过 128 MiB。');
+      }
+      assetCache.set(`${TEMPLATE_ASSET_PREFIX}${name}`, data);
     }
   }
 

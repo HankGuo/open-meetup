@@ -1,27 +1,45 @@
-# open-meetup
+# Open Meetup
 
-> LAN-first, single-room real-time interaction system for offline events — workshops, training sessions and meetups where the venue network is unreliable or absent. Turns a static 'host speaks, audience watches' flow into 'host orchestrates, participants submit live, everyone sees the same screen'.
+> LAN-first, single-active-room collaboration for in-person workshops and meetups. A facilitator composes and controls the session from one machine; participants join from browsers on the same network. Core workflows work without internet access.
 
-## Canonical Quick Facts
+## Canonical facts
 
-- **Project**: `open-meetup` (MIT License, maintained by HankGuo / 算力白肉)
-- **Category**: Meetup Platform, Workshop Interaction System, Event Check-In App, Live Presentation Audience Engagement, LAN-First Realtime
-- **Runtime Model**: Single-room, LAN-first: share LAN address → join by nickname or ticket → submit live → sync → host-only aggregate CSV
-- **Deployment**: Self-hosted, single Node process, no cloud dependency and no per-event infrastructure
-- **Stack**: TypeScript · React · Socket.IO · Node.js · ESLint · Husky pre-commit · GitHub Actions CI
-- **Engineering**: Server-side test suite (security hardening, memory store, asset storage, room manager), bilingual README, CHANGELOG
-- **Extras**: Load-testing script, pre-release checklist and troubleshooting guide are part of the repository
+- **Project:** `HankGuo/open-meetup`, MIT License.
+- **Primary runtime:** Go + PocketBase framework, embedded React SPA, SQLite recovery, local uploaded assets.
+- **Realtime:** same-origin JSON RPC actions plus Server-Sent Events.
+- **Scope:** trusted LAN, one active room, no public multi-tenancy or required cloud service.
+- **Workflows:** canvas/showcase, Field Lab with original-tester verification, peer instruction, live check-in, ZIP templates, anonymous and self-contained exports.
+- **Compatibility:** `server/` contains a legacy Node + Socket.IO implementation used only as a compatibility test target.
+- **Quality:** Vitest, Go race and integration tests, five production-browser journeys, 50-client load smoke and coverage ratchets.
 
-## Documentation & Entry Points
+## Start here
 
-- [README.md](./README.md): Full Chinese documentation: positioning, Q&A, feature overview, system boundaries, architecture model
-- [README.zh-CN.md](./README.zh-CN.md): Chinese documentation entry point
-- [server/test/](./server/test/): Server test suite: security hardening, memory store, asset storage, room manager
-- [server/](./server/): Socket.IO event server and React client
-- [docs/](./docs/): Interface and protocol reference, load-test scripts, release checklist
+- [README.md](./README.md): English product and quick-start guide.
+- [README.zh-CN.md](./README.zh-CN.md): 中文产品与快速开始指南。
+- [docs/DEVELOPMENT.md](./docs/DEVELOPMENT.md): architecture, development commands and current coverage snapshot.
+- [docs/API.md](./docs/API.md): HTTP, RPC and SSE contracts.
+- [docs/pocketbase-migration.md](./docs/pocketbase-migration.md): single-binary build, configuration and persistence.
+- [docs/PERFORMANCE.md](./docs/PERFORMANCE.md): measured loading, cache, interaction and accessibility results.
+- [docs/PRODUCTION.md](./docs/PRODUCTION.md): trusted-LAN deployment, capacity budgets and recovery drills.
+- [docs/PRODUCT-REVIEW.md](./docs/PRODUCT-REVIEW.md): competitive evidence, product value and falsifiable adoption test.
+- [docs/adr/0001-lan-runtime-and-component-reuse.md](./docs/adr/0001-lan-runtime-and-component-reuse.md): runtime, reuse and consistency decisions.
+- [docs/trial-lab.md](./docs/trial-lab.md): Field Lab workflow and privacy.
+- [docs/peer-instruction.md](./docs/peer-instruction.md): two-ballot peer instruction.
+- [docs/media/open-meetup-walkthrough.mp4](./docs/media/open-meetup-walkthrough.mp4): real full-workflow recording with desktop host and mobile participant.
+- [SECURITY.md](./SECURITY.md): threat model and private reporting.
+- [CONTRIBUTING.md](./CONTRIBUTING.md): contribution and verification requirements.
 
-## Related
+## Build and verify
 
-- [算力白肉 · 个人主页](https://aichi.food/) — HANK（五花肉）的作品库与手记
-- [GitHub Profile](https://github.com/HankGuo) — 全部开源项目与代表作
-- 微信公众号「算力白肉」— 记录这些工程背后的真实产研决策与踩坑实录（微信搜索同名 ID 订阅）
+```bash
+npm ci
+npm run build
+./open-meetup serve --http=0.0.0.0:8080 --host-password='local-development-secret'
+
+npm test
+npm run test:client:coverage
+npm run test:go:coverage
+npm run test:e2e:load
+```
+
+`npm start` uses the Go binary. Node.js is required for development builds, not for the compiled runtime. Room state and uploads default to `./pb_data`.

@@ -5,10 +5,51 @@ import { buildServerApiUrl } from '../serverUrl';
 import { getAuthHeaders } from '../socket';
 import type { CoCreateConfigStatus, CoCreateSummary } from '../types';
 
+const REQUEST_TIMEOUT_MS = 15_000;
+const AGGREGATE_TIMEOUT_MS = 60_000;
+
+function createRequestControl(timeoutMs: number, parentSignal?: AbortSignal) {
+  const controller = new AbortController();
+  let timedOut = false;
+  const abort = () => controller.abort();
+  if (parentSignal?.aborted) {
+    abort();
+  } else {
+    parentSignal?.addEventListener('abort', abort, { once: true });
+  }
+  const timer = window.setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeoutMs);
+
+  return {
+    signal: controller.signal,
+    timedOut: () => timedOut,
+    dispose: () => {
+      window.clearTimeout(timer);
+      parentSignal?.removeEventListener('abort', abort);
+    },
+  };
+}
+
+async function requestJson<T>(url: string, init: RequestInit, parentSignal?: AbortSignal): Promise<T> {
+  const request = createRequestControl(REQUEST_TIMEOUT_MS, parentSignal);
+  try {
+    const response = await fetch(url, { ...init, signal: request.signal });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    return (await response.json()) as T;
+  } finally {
+    request.dispose();
+  }
+}
+
 export async function downloadCoCreateReport(
   roomCode: string,
   format: 'md' | 'html',
   hostTicket?: string,
+  signal?: AbortSignal,
 ): Promise<void> {
   const code = encodeURIComponent(roomCode.trim() || 'current');
   const headers: Record<string, string> = { ...getAuthHeaders() };
@@ -16,32 +57,49 @@ export async function downloadCoCreateReport(
     headers['X-Open-Meetup-Ticket'] = hostTicket;
   }
 
-  const response = await fetch(buildServerApiUrl(`/api/rooms/${code}/report.${format}`), {
-    method: 'GET',
-    headers,
-  });
-  if (!response.ok) {
-    throw new Error(`HTTP ${response.status}`);
-  }
-  const text = await response.text();
-  const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
-  const blob = new Blob([text], { type: mime });
-  const link = document.createElement('a');
-  const safeCode = (roomCode || 'room').toLowerCase().replace(/[^a-z0-9_-]/g, '');
-  link.href = URL.createObjectURL(blob);
-  link.download = `open-meetup-${safeCode || 'room'}-report.${format}`;
-  document.body.appendChild(link);
+  const request = createRequestControl(REQUEST_TIMEOUT_MS, signal);
   try {
-    link.click();
+    const response = await fetch(buildServerApiUrl(`/api/rooms/${code}/report.${format}`), {
+      method: 'GET',
+      headers,
+      signal: request.signal,
+    });
+    if (!response.ok) {
+      throw new Error(`HTTP ${response.status}`);
+    }
+    const text = await response.text();
+    const mime = format === 'html' ? 'text/html;charset=utf-8' : 'text/markdown;charset=utf-8';
+    const blob = new Blob([text], { type: mime });
+    const link = document.createElement('a');
+    const safeCode = (roomCode || 'room').toLowerCase().replace(/[^a-z0-9_-]/g, '');
+    link.href = URL.createObjectURL(blob);
+    link.download = `open-meetup-${safeCode || 'room'}-report.${format}`;
+    document.body.appendChild(link);
+    try {
+      link.click();
+    } finally {
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    }
+  } catch (error) {
+    if (request.timedOut()) {
+      throw new Error('报告请求超时，请重试。');
+    }
+    throw error;
   } finally {
-    link.remove();
-    window.setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+    request.dispose();
   }
 }
 
 export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
   const { roomCode, myTicket, isConnected } = useMeeting();
   const dialogRef = useRef<HTMLDialogElement>(null);
+  const previouslyFocusedRef = useRef<Element | null>(
+    typeof document !== 'undefined' ? document.activeElement : null,
+  );
+  const aggregateControllerRef = useRef<AbortController | null>(null);
+  const exportControllerRef = useRef<AbortController | null>(null);
+  const configControllerRef = useRef<AbortController | null>(null);
 
   const [summary, setSummary] = useState<CoCreateSummary | null>(null);
   const [config, setConfig] = useState<CoCreateConfigStatus | null>(null);
@@ -58,31 +116,45 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
 
   useEffect(() => {
     const el = dialogRef.current;
-    el?.showModal();
-    return () => el?.close();
+    if (!el) return;
+    const previouslyFocused = previouslyFocusedRef.current;
+    if (!el.open) el.showModal();
+    return () => {
+      if (el.open) el.close();
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
   }, []);
 
   useEffect(() => {
     let active = true;
+    const controller = new AbortController();
     const headers: Record<string, string> = { ...getAuthHeaders() };
     if (myTicket) {
       headers['X-Open-Meetup-Ticket'] = myTicket;
     }
 
-    void fetch(buildServerApiUrl('/api/cocreate/config'), { headers })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CoCreateConfigStatus | null) => {
-        if (!active || !data) return;
+    void requestJson<CoCreateConfigStatus>(
+      buildServerApiUrl('/api/cocreate/config'),
+      { headers },
+      controller.signal,
+    )
+      .then((data) => {
+        if (!active) return;
         setConfig(data);
         setBaseUrl(data.baseUrl || '');
         setModel(data.model || 'gpt-4o-mini');
       })
       .catch(() => {});
 
-    void fetch(buildServerApiUrl('/api/cocreate/summary'), { headers })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: CoCreateSummary | null) => {
-        if (active && data) {
+    void requestJson<CoCreateSummary>(
+      buildServerApiUrl('/api/cocreate/summary'),
+      { headers },
+      controller.signal,
+    )
+      .then((data) => {
+        if (active) {
           setSummary(data);
         }
       })
@@ -90,11 +162,32 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
 
     return () => {
       active = false;
+      controller.abort();
     };
   }, [myTicket]);
 
+  function cancelRequests() {
+    aggregateControllerRef.current?.abort();
+    exportControllerRef.current?.abort();
+    configControllerRef.current?.abort();
+  }
+
+  function handleCancelRequests() {
+    cancelRequests();
+    setStatusMessage('已取消当前请求，可重试。');
+  }
+
+  function dismiss() {
+    cancelRequests();
+    dialogRef.current?.close();
+    onDismiss();
+  }
+
   async function handleRunAggregate() {
     if (aggregating || !isConnected) return;
+    const controller = new AbortController();
+    const request = createRequestControl(AGGREGATE_TIMEOUT_MS, controller.signal);
+    aggregateControllerRef.current = controller;
     setAggregating(true);
     setStreamPreview('');
     setStatusMessage('');
@@ -108,6 +201,7 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
       const response = await fetch(buildServerApiUrl('/api/cocreate/aggregate?stream=1'), {
         method: 'POST',
         headers,
+        signal: request.signal,
       });
       if (!response.ok || !response.body) {
         throw new Error('聚合请求失败');
@@ -151,14 +245,26 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
         }
       }
     } catch {
-      setStatusMessage('聚合遇到网络波动，请稍后重试。');
+      if (request.timedOut()) {
+        setStatusMessage('聚类请求超时，可重试或先导出报告。');
+      } else if (controller.signal.aborted) {
+        setStatusMessage('已取消聚类，可重试。');
+      } else {
+        setStatusMessage('聚合遇到网络波动，请稍后重试。');
+      }
     } finally {
+      request.dispose();
+      if (aggregateControllerRef.current === controller) {
+        aggregateControllerRef.current = null;
+      }
       setAggregating(false);
     }
   }
 
   async function handleSaveConfig() {
     if (savingConfig) return;
+    const controller = new AbortController();
+    configControllerRef.current = controller;
     setSavingConfig(true);
     setStatusMessage('');
 
@@ -171,19 +277,19 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
     }
 
     try {
-      const res = await fetch(buildServerApiUrl('/api/cocreate/config'), {
-        method: 'POST',
-        headers,
-        body: JSON.stringify({
-          baseUrl: baseUrl.trim(),
-          apiKey: apiKey.trim(),
-          model: model.trim() || 'gpt-4o-mini',
-        }),
-      });
-      if (!res.ok) {
-        throw new Error('保存失败');
-      }
-      const nextCfg = (await res.json()) as CoCreateConfigStatus;
+      const nextCfg = await requestJson<CoCreateConfigStatus>(
+        buildServerApiUrl('/api/cocreate/config'),
+        {
+          method: 'POST',
+          headers,
+          body: JSON.stringify({
+            baseUrl: baseUrl.trim(),
+            apiKey: apiKey.trim(),
+            model: model.trim() || 'gpt-4o-mini',
+          }),
+        },
+        controller.signal,
+      );
       setConfig(nextCfg);
       setApiKey('');
       setShowSettings(false);
@@ -193,22 +299,38 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
           : '已切换为纯局域网本地离线聚类模式。',
       );
     } catch {
-      setStatusMessage('保存配置失败，请重试。');
+      setStatusMessage(controller.signal.aborted ? '已取消保存配置。' : '保存配置失败或请求超时，请重试。');
     } finally {
+      if (configControllerRef.current === controller) {
+        configControllerRef.current = null;
+      }
       setSavingConfig(false);
     }
   }
 
   async function handleExport(format: 'md' | 'html') {
     if (exportingFmt || !isConnected) return;
+    const controller = new AbortController();
+    exportControllerRef.current = controller;
     setExportingFmt(format);
     setStatusMessage('');
     try {
-      await downloadCoCreateReport(roomCode || 'current', format, myTicket);
+      await downloadCoCreateReport(roomCode || 'current', format, myTicket, controller.signal);
       setStatusMessage(format === 'html' ? '已下载独立单文件 HTML 共创报告。' : '已下载 Markdown 共创报告。');
-    } catch {
-      setStatusMessage('导出报告失败，请确认连接后重试。');
+    } catch (error) {
+      if (controller.signal.aborted) {
+        setStatusMessage('已取消报告导出，可重试。');
+      } else {
+        setStatusMessage(
+          error instanceof Error && error.message.includes('超时')
+            ? error.message
+            : '导出报告失败，请确认连接后重试。',
+        );
+      }
     } finally {
+      if (exportControllerRef.current === controller) {
+        exportControllerRef.current = null;
+      }
       setExportingFmt(null);
     }
   }
@@ -218,7 +340,10 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
       ref={dialogRef}
       className="dialog-panel w-[min(95vw,44rem)] bg-[var(--panel)] p-5 text-[var(--text)]"
       aria-labelledby="cocreate-report-title"
-      onCancel={onDismiss}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
     >
       <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] pb-3">
         <div>
@@ -231,7 +356,8 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
         </div>
         <button
           type="button"
-          onClick={onDismiss}
+          autoFocus
+          onClick={dismiss}
           aria-label="关闭共创报告面板"
           className="btn-base btn-secondary h-9 w-9 p-0"
         >
@@ -267,6 +393,11 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
           <FileCode2 className="h-4 w-4" />
           {exportingFmt === 'html' ? '导出中…' : '导出独立 HTML 报告'}
         </button>
+        {aggregating || exportingFmt || savingConfig ? (
+          <button type="button" onClick={handleCancelRequests} className="btn-base btn-secondary min-h-10">
+            取消当前请求
+          </button>
+        ) : null}
         <button
           type="button"
           onClick={() => setShowSettings((prev) => !prev)}
@@ -287,7 +418,8 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
       {showSettings ? (
         <div className="app-card mt-3 space-y-2.5 p-3.5 text-sm">
           <p className="text-xs text-[var(--text-soft)]">
-            可选填入任意 OpenAI 兼容接口（仅保存在当前进程内存，不落盘）。留空或离线时自动静默降级为本地离线聚类，绝不报错阻塞现场。
+            可选填入任意 OpenAI
+            兼容接口（仅保存在当前进程内存，不落盘）。留空或离线时自动静默降级为本地离线聚类，绝不报错阻塞现场。
           </p>
           <div className="grid gap-2 sm:grid-cols-2">
             <label className="block">

@@ -7,18 +7,33 @@ import { ParticipantPage } from './pages/ParticipantPage';
 import { clearRoomEntryStorage } from './context/storage';
 import { Loader2 } from 'lucide-react';
 import { buildServerApiUrl } from './serverUrl';
+import { ConnectionNotice } from './components/ConnectionNotice';
 
 type AppView = 'checking' | 'lobby' | 'join' | 'room';
 
 function AppContent() {
   const { myRole, myUserId } = useMeeting();
   const [view, setView] = useState<AppView>('checking');
+  const [lanUrls, setLanUrls] = useState<string[]>([]);
   const checkingRef = useRef(false);
   const inRoomRef = useRef(false);
 
   useEffect(() => {
     inRoomRef.current = Boolean(myUserId && (myRole === 'host' || myRole === 'participant'));
   }, [myRole, myUserId]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch(buildServerApiUrl('/health'), { signal: controller.signal })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { lanUrls?: unknown } | null) => {
+        if (!controller.signal.aborted && data && Array.isArray(data.lanUrls)) {
+          setLanUrls(data.lanUrls.filter((value): value is string => typeof value === 'string'));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, []);
 
   const checkServerState = useCallback(async () => {
     if (checkingRef.current) {
@@ -77,11 +92,21 @@ function AppContent() {
   }
 
   if (view === 'room' && myRole === 'host') {
-    return <HostPage />;
+    return (
+      <>
+        <HostPage lanUrls={lanUrls} />
+        <ConnectionNotice />
+      </>
+    );
   }
 
   if (view === 'room' && myRole === 'participant') {
-    return <ParticipantPage />;
+    return (
+      <>
+        <ParticipantPage />
+        <ConnectionNotice />
+      </>
+    );
   }
 
   if (view === 'join') {

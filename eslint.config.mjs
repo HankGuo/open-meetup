@@ -5,7 +5,15 @@ import tseslint from 'typescript-eslint';
 
 export default [
   {
-    ignores: ['**/dist/**', '**/node_modules/**', '**/.logs/**', '**/coverage/**', 'server/uploads/**'],
+    ignores: [
+      '**/dist/**',
+      '**/node_modules/**',
+      '**/.logs/**',
+      '**/.tmp/**',
+      '**/coverage/**',
+      '**/pb_data/**',
+      'server/uploads/**',
+    ],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

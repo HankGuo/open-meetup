@@ -34,6 +34,8 @@ export function ShowcasePage() {
   const [localImagePreview, setLocalImagePreview] = useState<string | null>(null);
   const [description, setDescription] = useState('');
   const [submitting, setSubmitting] = useState(false);
+  const submittingRef = useRef(false);
+  const submissionAttemptRef = useRef(0);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [selectedParticipantId, setSelectedParticipantId] = useState<string | null>(null);
   const [operationPanelCollapsed, setOperationPanelCollapsed] = useState(false);
@@ -59,6 +61,7 @@ export function ShowcasePage() {
   }, []);
 
   useEffect(() => {
+    submissionAttemptRef.current += 1;
     if (localImagePreviewRef.current) {
       URL.revokeObjectURL(localImagePreviewRef.current);
       localImagePreviewRef.current = null;
@@ -138,54 +141,68 @@ export function ShowcasePage() {
   }
 
   async function handleSubmit() {
-    if (!currentPageId || currentPage?.kind !== 'showcase') {
-      setSubmitError('当前页面不支持提交');
+    if (submittingRef.current) {
       return;
     }
-
-    const normalizedDescription = description.trim();
-    if (!normalizedDescription) {
-      setSubmitError('请填写一句话描述');
-      return;
-    }
-    if (normalizedDescription.length > 120) {
-      setSubmitError('作品描述最多 120 字');
-      return;
-    }
-
-    let normalizedContent = '';
-    if (submissionMode === 'url') {
-      normalizedContent = normalizeHttpUrl(submissionValue) || '';
-      if (!normalizedContent) {
-        setSubmitError('请输入有效的 http/https 链接');
-        return;
-      }
-    } else {
-      if (!selectedImageFile) {
-        setSubmitError('请先上传图片后再提交');
-        return;
-      }
-      if (!myTicket) {
-        setSubmitError('Ticket 缺失，请重新加入房间');
-        return;
-      }
-      const uploadedUrl = await uploadImageFile(selectedImageFile, myTicket, currentPageId);
-      if (!uploadedUrl) {
-        setSubmitError('图片上传失败，请稍后重试');
-        return;
-      }
-      normalizedContent = uploadedUrl;
-    }
-
-    setSubmitError(null);
+    submittingRef.current = true;
+    const attempt = submissionAttemptRef.current;
     setSubmitting(true);
-    const success = await submitMyWork(currentPageId, normalizedContent, normalizedDescription);
-    setSubmitting(false);
-    if (!success) {
-      if (submissionMode === 'image' && normalizedContent) {
-        await revertUploadedImage(normalizedContent);
+    setSubmitError(null);
+    try {
+      if (!currentPageId || currentPage?.kind !== 'showcase') {
+        setSubmitError('当前页面不支持提交');
+        return;
       }
-      setSubmitError('提交失败，请稍后重试');
+
+      const normalizedDescription = description.trim();
+      if (!normalizedDescription) {
+        setSubmitError('请填写一句话描述');
+        return;
+      }
+      if (normalizedDescription.length > 120) {
+        setSubmitError('作品描述最多 120 字');
+        return;
+      }
+
+      let normalizedContent = '';
+      if (submissionMode === 'url') {
+        normalizedContent = normalizeHttpUrl(submissionValue) || '';
+        if (!normalizedContent) {
+          setSubmitError('请输入有效的 http/https 链接');
+          return;
+        }
+      } else {
+        if (!selectedImageFile) {
+          setSubmitError('请先上传图片后再提交');
+          return;
+        }
+        if (!myTicket) {
+          setSubmitError('Ticket 缺失，请重新加入房间');
+          return;
+        }
+        const uploadedUrl = await uploadImageFile(selectedImageFile, myTicket, currentPageId);
+        if (!uploadedUrl) {
+          setSubmitError('图片上传失败，请稍后重试');
+          return;
+        }
+        if (attempt !== submissionAttemptRef.current) {
+          await revertUploadedImage(uploadedUrl);
+          setSubmitError('页面已切换，本次上传已取消');
+          return;
+        }
+        normalizedContent = uploadedUrl;
+      }
+
+      const success = await submitMyWork(currentPageId, normalizedContent, normalizedDescription);
+      if (!success) {
+        if (submissionMode === 'image' && normalizedContent) {
+          await revertUploadedImage(normalizedContent);
+        }
+        setSubmitError('提交失败，请稍后重试');
+      }
+    } finally {
+      submittingRef.current = false;
+      setSubmitting(false);
     }
   }
 
@@ -222,7 +239,7 @@ export function ShowcasePage() {
           className={`min-h-0 flex-1 gap-3 p-3 md:gap-4 md:p-4 ${operationPanelCollapsed ? 'flex' : 'grid lg:grid-cols-[320px_minmax(0,1fr)]'}`}
         >
           {!operationPanelCollapsed ? (
-            <aside className="flex min-h-0 flex-col rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4">
+            <aside className="flex max-h-full min-h-0 flex-col overflow-y-auto rounded-2xl border border-[var(--border)] bg-[var(--panel)] p-4">
               <div className="flex items-start justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text)]">操作端</h3>
@@ -260,7 +277,7 @@ export function ShowcasePage() {
                     value={submissionValue}
                     onChange={(event) => setSubmissionValue(event.target.value)}
                     placeholder="https://example.com/my-project"
-                    disabled={!canSubmit}
+                    disabled={!canSubmit || submitting}
                     className="app-input app-input-light"
                   />
                 </div>
@@ -270,7 +287,11 @@ export function ShowcasePage() {
                   <div className="mt-2 flex items-center gap-3">
                     <div className="flex h-20 w-20 items-center justify-center overflow-hidden rounded-2xl border border-dashed border-[var(--border)] bg-[var(--panel-soft)]">
                       {localImagePreview ? (
-                        <img src={localImagePreview} alt="preview" className="h-full w-full object-contain" />
+                        <img
+                          src={localImagePreview}
+                          alt="待提交图片预览"
+                          className="h-full w-full object-contain"
+                        />
                       ) : (
                         <ImageIcon className="h-6 w-6 text-[var(--text-soft)]" />
                       )}
@@ -281,10 +302,10 @@ export function ShowcasePage() {
                         accept="image/png,image/jpeg,image/webp,image/gif,image/bmp,image/avif"
                         onChange={handleImageChange}
                         className="hidden"
-                        disabled={!canSubmit}
+                        disabled={!canSubmit || submitting}
                       />
                       <span
-                        className={`btn-base btn-secondary w-full cursor-pointer ${!canSubmit ? 'pointer-events-none opacity-50' : ''}`}
+                        className={`btn-base btn-secondary w-full cursor-pointer ${!canSubmit || submitting ? 'pointer-events-none opacity-50' : ''}`}
                       >
                         <Upload className="h-4 w-4" />
                         {localImagePreview ? '重新上传图片' : '上传图片'}
@@ -307,7 +328,7 @@ export function ShowcasePage() {
                   onChange={(event) => setDescription(event.target.value)}
                   placeholder="一句话描述你提交内容的亮点"
                   maxLength={120}
-                  disabled={!canSubmit}
+                  disabled={!canSubmit || submitting}
                   className="app-input app-input-light h-24 resize-none"
                 />
               </div>
@@ -321,7 +342,11 @@ export function ShowcasePage() {
                 )}
               </div>
 
-              {submitError ? <p className="mt-2 text-xs text-[var(--danger)]">{submitError}</p> : null}
+              {submitError ? (
+                <p role="alert" className="mt-2 text-xs text-[var(--danger)]">
+                  {submitError}
+                </p>
+              ) : null}
 
               <button
                 type="button"
@@ -472,6 +497,7 @@ export function ShowcasePage() {
                   type="button"
                   onClick={() => setSelectedParticipantId(null)}
                   className="btn-base btn-secondary h-9 w-9 rounded-md p-0"
+                  aria-label="关闭作品预览"
                 >
                   <X className="h-4 w-4" />
                 </button>

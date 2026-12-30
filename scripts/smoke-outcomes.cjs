@@ -1,20 +1,15 @@
 'use strict';
 
-// Optional Playwright smoke. Runs the actual compiled client and Socket.IO service
-// on an ephemeral loopback port; never connects to a running workshop.
+// Runs the embedded production client and Go service on an ephemeral loopback port.
 const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
-const path = require('node:path');
-const { startServer, HOST_PASSWORD, REPO_ROOT } = require('../server/test/helpers/http-harness.js');
+const { startServer, HOST_PASSWORD } = require('./go-server-harness.cjs');
 
 const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
 
 async function smoke() {
-  const server = await startServer({
-    clientDistPath: path.join(REPO_ROOT, 'client', 'dist'),
-    env: { NODE_ENV: 'production' },
-  });
+  const server = await startServer();
   let browser;
   try {
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
@@ -72,8 +67,9 @@ async function smoke() {
     const roundCsv = await fs.readFile(await checkInDownload.path(), 'utf8');
     assert.equal(roundCsv.split('\r\n')[1], '1,已结束,1,1,0,0');
     assert.doesNotMatch(roundCsv, /Private|TKT-|HOST-/);
-    await click(host, '取消');
+    await click(host, '返回房间');
     await click(host, '退出');
+    await host.getByRole('checkbox', { name: /我已保存需要保留的报告与反馈/ }).check();
     await click(host, '确认结束');
     await host.getByPlaceholder('请输入姓名').waitFor();
     console.log(

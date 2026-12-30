@@ -37,7 +37,9 @@ async function main() {
       stderrBuf += chunk.toString();
     });
 
-    await waitForHealth(baseUrl, 15000, () => child.exitCode !== null);
+    await waitForHealth(baseUrl, 15000, () => child.exitCode !== null).catch((error) => {
+      throw new Error(`${error.message}${stderrBuf.trim() ? `\n${stderrBuf.trim()}` : ''}`);
+    });
     const rssBeforeKb = readProcessRssKb(child.pid);
 
     // Verify embedded React SPA is served directly from the single binary

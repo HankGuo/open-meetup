@@ -1,4 +1,4 @@
-import { ChangeEvent, useEffect, useRef, useState } from 'react';
+import { ChangeEvent, useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
   Copy,
@@ -49,9 +49,11 @@ interface HostSetupBoardProps {
   roomTitle?: string;
   shareAddress?: string;
   copiedShareAddress?: boolean;
+  shareAddressCopyFailed?: boolean;
   onCopyShareAddress?: () => void;
   ticketCode?: string;
   copiedTicket?: boolean;
+  ticketCopyFailed?: boolean;
   onCopyTicket?: () => void;
   onLeaveRoom?: () => void;
   onEndRoom?: () => void;
@@ -62,9 +64,11 @@ export function HostSetupBoard({
   roomTitle,
   shareAddress,
   copiedShareAddress = false,
+  shareAddressCopyFailed = false,
   onCopyShareAddress,
   ticketCode,
   copiedTicket = false,
+  ticketCopyFailed = false,
   onCopyTicket,
   onLeaveRoom,
   onEndRoom,
@@ -90,6 +94,7 @@ export function HostSetupBoard({
   const templateFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const [showCreateShowcaseDialog, setShowCreateShowcaseDialog] = useState(false);
+  const [pagePendingDelete, setPagePendingDelete] = useState<MeetingPageDefinition | null>(null);
   const [newShowcaseMode, setNewShowcaseMode] = useState<PageSubmissionMode>('url');
   const [newShowcaseRankingEnabled, setNewShowcaseRankingEnabled] = useState(true);
   const [newShowcaseTitle, setNewShowcaseTitle] = useState('');
@@ -284,12 +289,21 @@ export function HostSetupBoard({
       link.remove();
       URL.revokeObjectURL(objectUrl);
 
-      await saveTemplate({
+      const savedTemplate = await saveTemplate({
         name,
         pageCount: draftPages.length,
         assetCount,
         zip: blob,
       });
+      if (!savedTemplate) {
+        setExporting(false);
+        setShowExportDialog(false);
+        setTemplateFeedback({
+          type: 'error',
+          message: `模板「${name}」的 ZIP 已下载，但模板库保存失败，请检查浏览器存储权限。`,
+        });
+        return;
+      }
 
       setExporting(false);
       setShowExportDialog(false);
@@ -378,9 +392,15 @@ export function HostSetupBoard({
   async function handleOpenLibrary() {
     setShowLibrary(true);
     setLibraryLoading(true);
-    const templates = await listTemplates();
-    setLibraryTemplates(templates);
-    setLibraryLoading(false);
+    try {
+      const templates = await listTemplates();
+      setLibraryTemplates(templates);
+    } catch {
+      setLibraryTemplates([]);
+      setTemplateFeedback({ type: 'error', message: '模板库读取失败，请检查浏览器存储权限。' });
+    } finally {
+      setLibraryLoading(false);
+    }
   }
 
   async function handleApplyLibraryTemplate(template: StoredTemplate) {
@@ -409,8 +429,13 @@ export function HostSetupBoard({
     if (!window.confirm(`删除模板「${template.name}」？`)) {
       return;
     }
-    await deleteTemplate(template.id);
-    setLibraryTemplates(await listTemplates());
+    try {
+      await deleteTemplate(template.id);
+      setLibraryTemplates(await listTemplates());
+    } catch {
+      setShowLibrary(false);
+      setTemplateFeedback({ type: 'error', message: '模板删除或刷新失败，请检查浏览器存储权限后重试。' });
+    }
   }
 
   const pageCountLabel = saving ? '同步中...' : `已编排 ${draftPages.length} 页`;
@@ -597,9 +622,10 @@ export function HostSetupBoard({
                                 type="button"
                                 onClick={(event) => {
                                   event.stopPropagation();
-                                  void handleRemovePage(page.id);
+                                  setPagePendingDelete(page);
                                 }}
-                                aria-label="删除页面"
+                                aria-label={`删除页面：${page.title || getDefaultPageTitle(page)}`}
+                                disabled={saving}
                                 className="btn-base btn-compact h-7 w-7 rounded-md border border-[var(--border)] bg-[var(--panel-light)] p-0 text-[var(--text-soft)] hover:border-rose-300 hover:bg-rose-50 hover:text-rose-700"
                               >
                                 <Trash2 className="h-3.5 w-3.5" />
@@ -669,9 +695,19 @@ export function HostSetupBoard({
                   <Share2 className="h-4 w-4 text-[var(--accent)]" />
                 </div>
                 <p className="mono mt-1 break-all text-sm font-semibold text-[var(--text)]">{shareAddress}</p>
-                <p className="mt-1 text-xs leading-5 text-[var(--text-soft)]">
-                  将这个地址发给同一局域网内的参与者即可进入房间。
-                </p>
+                {isLoopbackShareAddress(shareAddress) ? (
+                  <p
+                    role="alert"
+                    className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs leading-5 text-amber-800"
+                  >
+                    这是 Loopback 本机地址，手机无法通过 localhost、127.0.0.1 或 ::1
+                    访问。请改用主持人的局域网 IP 地址。
+                  </p>
+                ) : (
+                  <p className="mt-1 text-xs leading-5 text-[var(--text-soft)]">
+                    将这个地址发给同一局域网内的参与者即可进入房间。
+                  </p>
+                )}
                 <button
                   type="button"
                   onClick={() => onCopyShareAddress?.()}
@@ -685,6 +721,9 @@ export function HostSetupBoard({
                   )}
                   {copiedShareAddress ? '已复制地址' : '复制访问地址'}
                 </button>
+                {shareAddressCopyFailed ? (
+                  <ManualCopyField label="手动复制访问地址" value={shareAddress} />
+                ) : null}
               </div>
             ) : null}
 
@@ -711,6 +750,7 @@ export function HostSetupBoard({
                   )}
                   {copiedTicket ? '已复制 Ticket' : '复制 Ticket'}
                 </button>
+                {ticketCopyFailed ? <ManualCopyField label="手动复制 Ticket" value={ticketCode} /> : null}
               </div>
             ) : null}
 
@@ -794,56 +834,57 @@ export function HostSetupBoard({
       ) : null}
 
       {showExportDialog ? (
-        <div
-          className="dialog-overlay fixed inset-0 z-[71] flex items-center justify-center p-4"
-          onClick={() => !exporting && setShowExportDialog(false)}
+        <SetupDialog
+          labelledby="export-template-title"
+          onDismiss={() => {
+            if (!exporting) setShowExportDialog(false);
+          }}
+          className="w-full max-w-md overflow-hidden"
         >
-          <div
-            className="dialog-panel w-full max-w-md overflow-hidden"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="border-b border-[var(--border)] px-5 py-4">
-              <p className="text-xs font-semibold tracking-[0.08em] text-[var(--accent)]">导出模板</p>
-              <h3 className="mt-1 text-lg font-semibold text-[var(--text)]">为这份编排起个名字</h3>
-              <p className="mt-2 text-sm text-[var(--text-soft)]">
-                将导出 {draftPages.length} 页（含画布与上传素材），并自动保存到本机模板库。
-              </p>
-            </div>
-            <div className="px-5 py-4">
-              <label className="block">
-                <span className="mb-1.5 block text-sm font-medium text-[var(--text)]">模板名称</span>
-                <input
-                  type="text"
-                  value={exportName}
-                  onChange={(event) => setExportName(event.target.value)}
-                  autoComplete="off"
-                  spellCheck={false}
-                  maxLength={40}
-                  className="app-input app-input-light"
-                  placeholder="例如：敏捷回顾 · 标准流程"
-                />
-              </label>
-            </div>
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setShowExportDialog(false)}
-                className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
-                disabled={exporting}
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmExport()}
-                className="btn-base btn-primary h-9 rounded-md px-4 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-                disabled={exporting}
-              >
-                {exporting ? '导出中...' : '导出 ZIP'}
-              </button>
-            </div>
+          <div className="border-b border-[var(--border)] px-5 py-4">
+            <p className="text-xs font-semibold tracking-[0.08em] text-[var(--accent)]">导出模板</p>
+            <h3 id="export-template-title" className="mt-1 text-lg font-semibold text-[var(--text)]">
+              为这份编排起个名字
+            </h3>
+            <p className="mt-2 text-sm text-[var(--text-soft)]">
+              将导出 {draftPages.length} 页（含画布与上传素材），并自动保存到本机模板库。
+            </p>
           </div>
-        </div>
+          <div className="px-5 py-4">
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium text-[var(--text)]">模板名称</span>
+              <input
+                type="text"
+                autoFocus
+                value={exportName}
+                onChange={(event) => setExportName(event.target.value)}
+                autoComplete="off"
+                spellCheck={false}
+                maxLength={40}
+                className="app-input app-input-light"
+                placeholder="例如：敏捷回顾 · 标准流程"
+              />
+            </label>
+          </div>
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+            <button
+              type="button"
+              onClick={() => setShowExportDialog(false)}
+              disabled={exporting}
+              className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleConfirmExport()}
+              className="btn-base btn-primary h-9 rounded-md px-4 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+              disabled={exporting}
+            >
+              {exporting ? '导出中...' : '导出 ZIP'}
+            </button>
+          </div>
+        </SetupDialog>
       ) : null}
 
       {showLibrary ? (
@@ -857,98 +898,219 @@ export function HostSetupBoard({
         />
       ) : null}
 
-      {showCreateShowcaseDialog ? (
-        <div
-          className="dialog-overlay fixed inset-0 z-[70] flex items-center justify-center p-4"
-          onClick={() => setShowCreateShowcaseDialog(false)}
+      {pagePendingDelete ? (
+        <SetupDialog
+          labelledby="delete-page-title"
+          onDismiss={() => {
+            if (!saving) setPagePendingDelete(null);
+          }}
+          className="w-full max-w-md overflow-hidden"
         >
-          <div
-            className="dialog-panel w-full max-w-lg overflow-hidden"
-            onClick={(event) => event.stopPropagation()}
-          >
-            <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
-              <div>
-                <p className="text-xs font-semibold tracking-[0.08em] text-[var(--accent)]">互动页配置</p>
-                <h3 className="mt-1 text-lg font-semibold text-[var(--text)]">设置上传类型与排名规则</h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowCreateShowcaseDialog(false)}
-                className="btn-base btn-secondary h-9 w-9 rounded-md p-0"
-                aria-label="关闭"
-                title="关闭"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-
-            <div className="px-5 py-4">
-              <label className="block">
-                <span className="mb-1.5 block text-sm font-medium text-[var(--text)]">
-                  互动页标题（可自定义）
-                </span>
-                <input
-                  type="text"
-                  value={newShowcaseTitle}
-                  onChange={(event) => setNewShowcaseTitle(event.target.value)}
-                  autoComplete="off"
-                  autoCorrect="off"
-                  spellCheck={false}
-                  placeholder="默认：互动页 N"
-                  className="app-input app-input-light"
-                />
-              </label>
-
-              <p className="mt-4 text-sm font-medium text-[var(--text)]">上传内容类型</p>
-              <div className="mt-2 grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => setNewShowcaseMode('url')}
-                  className={`btn-base h-10 rounded-md text-sm ${newShowcaseMode === 'url' ? 'btn-primary' : 'btn-secondary'}`}
-                >
-                  URL 链接
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setNewShowcaseMode('image')}
-                  className={`btn-base h-10 rounded-md text-sm ${newShowcaseMode === 'image' ? 'btn-primary' : 'btn-secondary'}`}
-                >
-                  图片上传
-                </button>
-              </div>
-
-              <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-[var(--text)]">
-                <input
-                  type="checkbox"
-                  checked={newShowcaseRankingEnabled}
-                  onChange={(event) => setNewShowcaseRankingEnabled(event.target.checked)}
-                />
-                开启排名（前三名显示金银铜皇冠）
-              </label>
-            </div>
-
-            <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
-              <button
-                type="button"
-                onClick={() => setShowCreateShowcaseDialog(false)}
-                className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleCreateShowcasePage()}
-                disabled={saving}
-                className="btn-base btn-primary h-9 rounded-md px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                确认新增
-              </button>
-            </div>
+          <div className="px-5 py-4">
+            <h3 id="delete-page-title" className="text-lg font-semibold text-[var(--text)]">
+              删除「{pagePendingDelete.title || getDefaultPageTitle(pagePendingDelete)}」？
+            </h3>
+            <p className="mt-2 text-sm leading-6 text-[var(--text-soft)]">
+              该页内容与作品提交将一并删除。请先导出需要保留的成果；保存失败时会恢复原页面。
+            </p>
           </div>
-        </div>
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => setPagePendingDelete(null)}
+              className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
+            >
+              保留页面
+            </button>
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                const pageId = pagePendingDelete.id;
+                void handleRemovePage(pageId).then(() => setPagePendingDelete(null));
+              }}
+              className="btn-base btn-danger-soft h-9 rounded-md px-3 text-sm"
+            >
+              {saving ? '正在删除…' : '确认删除'}
+            </button>
+          </div>
+        </SetupDialog>
+      ) : null}
+
+      {showCreateShowcaseDialog ? (
+        <SetupDialog
+          labelledby="create-showcase-title"
+          onDismiss={() => setShowCreateShowcaseDialog(false)}
+          className="w-full max-w-lg overflow-hidden"
+        >
+          <div className="flex items-start justify-between gap-3 border-b border-[var(--border)] px-5 py-4">
+            <div>
+              <p className="text-xs font-semibold tracking-[0.08em] text-[var(--accent)]">互动页配置</p>
+              <h3 id="create-showcase-title" className="mt-1 text-lg font-semibold text-[var(--text)]">
+                设置上传类型与排名规则
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowCreateShowcaseDialog(false)}
+              className="btn-base btn-secondary h-9 w-9 rounded-md p-0"
+              aria-label="关闭"
+              title="关闭"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+
+          <div className="px-5 py-4">
+            <label className="block">
+              <span className="mb-1.5 block text-sm font-medium text-[var(--text)]">
+                互动页标题（可自定义）
+              </span>
+              <input
+                type="text"
+                autoFocus
+                value={newShowcaseTitle}
+                onChange={(event) => setNewShowcaseTitle(event.target.value)}
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
+                placeholder="默认：互动页 N"
+                className="app-input app-input-light"
+              />
+            </label>
+
+            <p className="mt-4 text-sm font-medium text-[var(--text)]">上传内容类型</p>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                onClick={() => setNewShowcaseMode('url')}
+                className={`btn-base h-10 rounded-md text-sm ${newShowcaseMode === 'url' ? 'btn-primary' : 'btn-secondary'}`}
+              >
+                URL 链接
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewShowcaseMode('image')}
+                className={`btn-base h-10 rounded-md text-sm ${newShowcaseMode === 'image' ? 'btn-primary' : 'btn-secondary'}`}
+              >
+                图片上传
+              </button>
+            </div>
+
+            <label className="mt-4 flex cursor-pointer items-center gap-2 text-sm text-[var(--text)]">
+              <input
+                type="checkbox"
+                checked={newShowcaseRankingEnabled}
+                onChange={(event) => setNewShowcaseRankingEnabled(event.target.checked)}
+              />
+              开启排名（前三名显示金银铜皇冠）
+            </label>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 border-t border-[var(--border)] px-5 py-3">
+            <button
+              type="button"
+              onClick={() => setShowCreateShowcaseDialog(false)}
+              className="btn-base btn-secondary h-9 rounded-md px-3 text-sm"
+            >
+              取消
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCreateShowcasePage()}
+              disabled={saving}
+              className="btn-base btn-primary h-9 rounded-md px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              确认新增
+            </button>
+          </div>
+        </SetupDialog>
       ) : null}
     </div>
   );
+}
+
+function SetupDialog({
+  labelledby,
+  onDismiss,
+  className,
+  children,
+}: {
+  labelledby: string;
+  onDismiss: () => void;
+  className: string;
+  children: ReactNode;
+}) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const previouslyFocusedRef = useRef<Element | null>(
+    typeof document !== 'undefined' ? document.activeElement : null,
+  );
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (!dialog) return;
+    const previouslyFocused = previouslyFocusedRef.current;
+    if (!dialog.open) dialog.showModal();
+    return () => {
+      if (dialog.open) dialog.close();
+      if (previouslyFocused instanceof HTMLElement && previouslyFocused.isConnected) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
+  function dismiss() {
+    dialogRef.current?.close();
+    onDismiss();
+  }
+
+  return (
+    <dialog
+      ref={dialogRef}
+      className={`dialog-panel ${className}`}
+      aria-labelledby={labelledby}
+      onCancel={(event) => {
+        event.preventDefault();
+        dismiss();
+      }}
+    >
+      {children}
+    </dialog>
+  );
+}
+
+function ManualCopyField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2">
+      <p role="alert" className="text-xs leading-5 text-amber-800">
+        浏览器未允许自动复制。下方内容已全选，请按 Ctrl/Cmd+C，或长按后选择“复制”。
+      </p>
+      <input
+        autoFocus
+        readOnly
+        aria-label={label}
+        value={value}
+        onFocus={(event) => event.currentTarget.select()}
+        onClick={(event) => event.currentTarget.select()}
+        className="app-input app-input-light mt-2 h-9 w-full font-mono text-xs"
+      />
+    </div>
+  );
+}
+
+export function isLoopbackShareAddress(address: string): boolean {
+  try {
+    const hostname = new URL(address).hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    return (
+      hostname === 'localhost' ||
+      hostname.endsWith('.localhost') ||
+      hostname === '::1' ||
+      hostname.startsWith('127.')
+    );
+  } catch {
+    return false;
+  }
 }
 
 function getPageMeta(page: MeetingPageDefinition): {

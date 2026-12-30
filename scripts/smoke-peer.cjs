@@ -4,13 +4,10 @@ const { chromium } = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
-const { startServer, HOST_PASSWORD, REPO_ROOT } = require('../server/test/helpers/http-harness.js');
+const { startServer, HOST_PASSWORD } = require('./go-server-harness.cjs');
 const click = (p, name) => p.getByRole('button', { name, exact: true }).click();
 async function smoke() {
-  const server = await startServer({
-    clientDistPath: path.join(REPO_ROOT, 'client', 'dist'),
-    env: { NODE_ENV: 'production' },
-  });
+  const server = await startServer();
   let browser;
   const errors = [];
   try {

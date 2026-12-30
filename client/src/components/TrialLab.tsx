@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { readLabDraft, writeLabDraft } from '../labDraft';
 import { ClipboardCheck, ArrowRight, Check, X } from 'lucide-react';
 import type { LabView, Mission, Receipt } from '../../../server/src/labProtocol';
 import { request } from '../checkIn';
@@ -13,10 +14,9 @@ type Panel = Actions & { view: LabView };
 const tag = (n: number) => 'P' + String(n).padStart(2, '0');
 
 export function TrialLab() {
-  const { myUserId, myRole, lab, openCheckInRound, peer } = useMeeting();
+  const { myUserId, myRole, lab } = useMeeting();
   const [visible, setVisible] = useState(false);
-  if (myRole !== 'host' && (!lab || (lab.stage === 'closed' && (peer || openCheckInRound !== null))))
-    return null;
+  if (myRole !== 'host' && !lab) return null;
   const active = lab && lab.stage !== 'closed';
   return (
     <div className="lab-bar">
@@ -330,10 +330,22 @@ function Facilitator({ view, send, busy }: Panel) {
   );
 }
 
+function useLabDraft<T>(key: string, fallback: T): [T, Dispatch<SetStateAction<T>>] {
+  const [value, setValue] = useState<T>(() => readLabDraft(key, fallback));
+  useEffect(() => {
+    setValue(readLabDraft(key, fallback));
+  }, [key, fallback]);
+  useEffect(() => {
+    writeLabDraft(key, value);
+  }, [key, value]);
+  return [value, setValue];
+}
+
 function Enroll({ view, send, busy }: Panel) {
-  const [station, setStation] = useState(view.own?.station ?? '');
-  const [goal, setGoal] = useState(view.own?.goal ?? '');
-  const [expected, setExpected] = useState(view.own?.expected ?? '');
+  const { myUserId } = useMeeting();
+  const [station, setStation] = useLabDraft(`${myUserId}:${view.round}:station`, view.own?.station ?? '');
+  const [goal, setGoal] = useLabDraft(`${myUserId}:${view.round}:goal`, view.own?.goal ?? '');
+  const [expected, setExpected] = useLabDraft(`${myUserId}:${view.round}:expected`, view.own?.expected ?? '');
   return (
     <form
       onSubmit={(e) => {
@@ -391,8 +403,12 @@ function Enroll({ view, send, busy }: Panel) {
 }
 
 function TestCard({ item, view, busy, send }: Panel & { item: Receipt & { mission: Mission } }) {
-  const [observation, setObservation] = useState('');
-  const [verdict, setVerdict] = useState('');
+  const { myUserId } = useMeeting();
+  const [observation, setObservation] = useLabDraft(
+    `${myUserId}:${view.round}:${view.stage}:${item.id}:observation`,
+    '',
+  );
+  const [verdict, setVerdict] = useLabDraft(`${myUserId}:${view.round}:${view.stage}:${item.id}:verdict`, '');
   const first = view.stage === 'trial' && !item.trial;
   const repeat = view.stage === 'repair' && item.change && !item.retest;
   return (
@@ -453,7 +469,8 @@ function TestCard({ item, view, busy, send }: Panel & { item: Receipt & { missio
 }
 
 function Issue({ item, view, busy, send }: Panel & { item: Receipt }) {
-  const [change, setChange] = useState('');
+  const { myUserId } = useMeeting();
+  const [change, setChange] = useLabDraft(`${myUserId}:${view.round}:${view.stage}:${item.id}:change`, '');
   const stuck = item.trial?.verdict === 'stuck';
   return (
     <article>

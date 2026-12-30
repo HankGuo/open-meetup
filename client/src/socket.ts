@@ -5,7 +5,7 @@ const ACK_TIMEOUT_MS = Number(import.meta.env.VITE_SOCKET_ACK_TIMEOUT_MS || 1500
 const RECONNECT_MIN_DELAY_MS = 1000;
 const RECONNECT_MAX_DELAY_MS = 5000;
 
-type EventHandler = (...args: any[]) => void;
+type EventHandler = (...args: never[]) => void;
 
 const SSE_EVENTS = [
   'state:sync',
@@ -34,6 +34,7 @@ export class MeetupRealtimeClient {
   private reconnectTimer: number | null = null;
   private reconnectDelay = RECONNECT_MIN_DELAY_MS;
   private closed = false;
+  private authGeneration = 0;
 
   constructor(initialAuth?: Partial<SessionCredentials>) {
     this.clientId = createClientId();
@@ -59,7 +60,18 @@ export class MeetupRealtimeClient {
   }
 
   public setAuth(creds: Partial<SessionCredentials> | null): void {
+    if (!creds) {
+      this.authGeneration += 1;
+    }
     this.auth = creds ? { ...creds } : {};
+  }
+
+  public captureAuthGeneration(): number {
+    return this.authGeneration;
+  }
+
+  public hasAuthGeneration(generation: number): boolean {
+    return this.authGeneration === generation;
   }
 
   public getAuthHeaders(): Record<string, string> {
@@ -96,7 +108,7 @@ export class MeetupRealtimeClient {
     if (!handlers) return;
     for (const handler of Array.from(handlers)) {
       try {
-        handler(...args);
+        Reflect.apply(handler, undefined, args);
       } catch {
         // Keep other listeners running
       }
@@ -105,10 +117,6 @@ export class MeetupRealtimeClient {
 
   private buildStreamUrl(): string {
     const params = new URLSearchParams({ clientId: this.clientId });
-    if (this.auth.userId && this.auth.sessionId) {
-      params.set('userId', this.auth.userId);
-      params.set('sessionId', this.auth.sessionId);
-    }
     return buildServerApiUrl(`/api/realtime/events?${params.toString()}`);
   }
 
@@ -204,6 +212,7 @@ export async function emitWithAck<T>(
   timeoutMs: number = ACK_TIMEOUT_MS,
 ): Promise<T> {
   const current = getSocket();
+  const authGeneration = current.captureAuthGeneration();
   const controller = new AbortController();
   const timer = globalThis.setTimeout(() => {
     controller.abort();
@@ -233,7 +242,8 @@ export async function emitWithAck<T>(
       (event === 'room:create' || event === 'room:join' || event === 'room:reconnect') &&
       result?.success &&
       result.data?.userId &&
-      result.data?.sessionId
+      result.data?.sessionId &&
+      current.hasAuthGeneration(authGeneration)
     ) {
       current.setAuth({
         userId: result.data.userId,

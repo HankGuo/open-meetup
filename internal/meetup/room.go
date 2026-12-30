@@ -4,8 +4,11 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log"
 	"net/url"
+	"path"
 	"sort"
 	"strings"
 	"sync"
@@ -59,13 +62,19 @@ func cloneRoom(src *Room) *Room {
 	if src == nil {
 		return nil
 	}
-	raw, err := json.Marshal(src)
+	metadata := *src
+	metadata.PageContents = nil
+	raw, err := json.Marshal(&metadata)
 	if err != nil {
 		return nil
 	}
 	var dst Room
 	if err := json.Unmarshal(raw, &dst); err != nil {
 		return nil
+	}
+	dst.PageContents = make(map[string]PageContent, len(src.PageContents))
+	for pageID, content := range src.PageContents {
+		dst.PageContents[pageID] = content
 	}
 	ensureRoomMaps(&dst)
 	return &dst
@@ -83,6 +92,9 @@ func ensureRoomMaps(r *Room) {
 	}
 	if r.PageContents == nil {
 		r.PageContents = make(map[string]PageContent)
+	}
+	if r.UploadOwners == nil {
+		r.UploadOwners = make(map[string]string)
 	}
 	if r.CheckIns == nil {
 		r.CheckIns = []CheckInRound{}
@@ -212,16 +224,20 @@ type KickResult struct {
 type CleanupResult struct {
 	ClosedRooms         []RoomCloseReason
 	RemovedParticipants []PublicParticipant
+	Errors              []error
 }
 
 // RoomManager owns single-active-room state, validation, auth, and persistence.
 type RoomManager struct {
 	mu               sync.RWMutex
+	uploadMu         sync.Mutex
 	cfg              Config
 	store            RoomStore
 	assets           *AssetStorage
 	room             *Room
+	committedRoom    *Room
 	clientToIdentity map[string]Identity
+	committedClients map[string]Identity
 }
 
 func NewRoomManager(cfg Config, store RoomStore, assets *AssetStorage) (*RoomManager, error) {
@@ -233,6 +249,7 @@ func NewRoomManager(cfg Config, store RoomStore, assets *AssetStorage) (*RoomMan
 		store:            store,
 		assets:           assets,
 		clientToIdentity: make(map[string]Identity),
+		committedClients: make(map[string]Identity),
 	}
 	if err := rm.RecoverOnStartup(time.Now()); err != nil {
 		return nil, err
@@ -261,9 +278,13 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 		loaded.UpdatedAt > nowMs+60_000 ||
 		time.Duration(nowMs-loaded.UpdatedAt)*time.Millisecond >= MaxRoomIdleDuration {
 		roomID := loaded.ID
-		_ = rm.store.ClearAll()
+		if err := rm.store.ClearAll(); err != nil {
+			return err
+		}
 		if rm.assets != nil {
-			_ = rm.assets.DeleteRoom(roomID)
+			if err := rm.assets.DeleteRoom(roomID); err != nil {
+				return err
+			}
 		}
 		rm.room = nil
 		return nil
@@ -284,9 +305,13 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 	host, hasHost := loaded.Participants[loaded.HostID]
 	if !hasHost || host.Role != RoleHost {
 		roomID := loaded.ID
-		_ = rm.store.ClearAll()
+		if err := rm.store.ClearAll(); err != nil {
+			return err
+		}
 		if rm.assets != nil {
-			_ = rm.assets.DeleteRoom(roomID)
+			if err := rm.assets.DeleteRoom(roomID); err != nil {
+				return err
+			}
 		}
 		rm.room = nil
 		return nil
@@ -297,7 +322,9 @@ func (rm *RoomManager) RecoverOnStartup(now time.Time) error {
 	}
 	loaded.UpdatedAt = nowMs
 	rm.room = loaded
-	_ = rm.store.SaveRoom(loaded)
+	if err := rm.saveRoomLocked(); err != nil {
+		return err
+	}
 	return nil
 }
 
@@ -362,16 +389,16 @@ func (rm *RoomManager) SnapshotRoomByCode(code string) *Room {
 	return nil
 }
 
-func (rm *RoomManager) SaveCoCreateSummary(roomID string, summary CoCreateSummary) {
+func (rm *RoomManager) SaveCoCreateSummary(roomID string, summary CoCreateSummary) error {
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 	if rm.room == nil || rm.room.ID != roomID {
-		return
+		return nil
 	}
 	cp := summary
 	rm.room.CoCreateSummary = &cp
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	return rm.saveRoomLocked()
 }
 
 func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string, participantLimitRaw any) RPCResult {
@@ -400,7 +427,9 @@ func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string
 		return Fail("密码错误", ErrInvalidPassword)
 	}
 
-	rm.detachClientLocked(clientID)
+	if err := rm.detachClientLocked(clientID); err != nil {
+		return persistenceFailure(err)
+	}
 
 	now := time.Now().UnixMilli()
 	host := &RoomParticipant{
@@ -438,7 +467,9 @@ func (rm *RoomManager) CreateRoom(hostUserName, title, password, clientID string
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: host.UserID, SessionID: host.SessionID}
 	}
-	_ = rm.store.SaveRoom(room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(buildRoomStateSync(room, host))
 }
 
@@ -468,7 +499,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 		if p.ClientID != "" && p.ClientID != clientID {
 			delete(rm.clientToIdentity, p.ClientID)
 		}
-		rm.detachClientLocked(clientID)
+		if err := rm.detachClientLocked(clientID); err != nil {
+			return persistenceFailure(err)
+		}
 
 		now := time.Now().UnixMilli()
 		p.ClientID = clientID
@@ -478,7 +511,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 		if clientID != "" {
 			rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 		}
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			return persistenceFailure(err)
+		}
 		return OK(buildRoomStateSync(rm.room, p))
 	}
 
@@ -493,7 +528,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 		return Fail("房间已满", ErrRoomFull)
 	}
 
-	rm.detachClientLocked(clientID)
+	if err := rm.detachClientLocked(clientID); err != nil {
+		return persistenceFailure(err)
+	}
 
 	now := time.Now().UnixMilli()
 	p := &RoomParticipant{
@@ -513,7 +550,9 @@ func (rm *RoomManager) JoinRoom(userNameInput, clientID string, ticketPtr *strin
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 	}
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -538,7 +577,9 @@ func (rm *RoomManager) Reconnect(identity Identity, clientID string) RPCResult {
 	if p.ClientID != "" && p.ClientID != clientID {
 		delete(rm.clientToIdentity, p.ClientID)
 	}
-	rm.detachClientLocked(clientID)
+	if err := rm.detachClientLocked(clientID); err != nil {
+		return persistenceFailure(err)
+	}
 
 	now := time.Now().UnixMilli()
 	p.ClientID = clientID
@@ -548,11 +589,15 @@ func (rm *RoomManager) Reconnect(identity Identity, clientID string) RPCResult {
 	if clientID != "" {
 		rm.clientToIdentity[clientID] = Identity{UserID: p.UserID, SessionID: p.SessionID}
 	}
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
 func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
+	rm.uploadMu.Lock()
+	defer rm.uploadMu.Unlock()
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
@@ -561,25 +606,33 @@ func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
 		return LeaveResult{OK: false, Error: &ErrorResponse{Message: "未认证", Code: ErrNotAuthenticated}}
 	}
 
+	if p.Role == RoleHost {
+		if err := rm.closeRoomLocked(); err != nil {
+			return LeaveResult{OK: false, Error: &ErrorResponse{Message: "房间关闭清理失败，请重试", Code: ErrInternal}}
+		}
+		return LeaveResult{OK: true, RoomClosed: true, Reason: CloseReasonHostLeft}
+	}
+
 	removedURLs := collectManagedUploadURLs(p.Works, rm.room.ID)
 	ForgetLabMember(rm.room.Lab, p.UserID)
 	delete(rm.room.Participants, p.UserID)
+	rm.forgetParticipantUploadsLocked(p.UserID)
 	if p.ClientID != "" {
 		delete(rm.clientToIdentity, p.ClientID)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
 
-	if p.Role == RoleHost {
-		rm.closeRoomLocked()
-		return LeaveResult{OK: true, RoomClosed: true, Reason: CloseReasonHostLeft}
+	pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
+	if err := rm.saveRoomLocked(); err != nil {
+		return LeaveResult{OK: false, Error: &ErrorResponse{Message: "房间状态保存失败，请重试", Code: ErrInternal}}
 	}
-
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
-	_ = rm.store.SaveRoom(rm.room)
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return LeaveResult{OK: true, RoomClosed: false}
 }
 
 func (rm *RoomManager) ForceEndRoom(identity Identity) RPCResult {
+	rm.uploadMu.Lock()
+	defer rm.uploadMu.Unlock()
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
@@ -590,7 +643,9 @@ func (rm *RoomManager) ForceEndRoom(identity Identity) RPCResult {
 	if p.Role != RoleHost {
 		return Fail("仅主持人可执行此操作", ErrNotAuthorized)
 	}
-	rm.closeRoomLocked()
+	if err := rm.closeRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(map[string]bool{"closed": true})
 }
 
@@ -618,12 +673,16 @@ func (rm *RoomManager) KickParticipant(identity Identity, targetUserID string) (
 	targetClientID := target.ClientID
 	ForgetLabMember(rm.room.Lab, targetID)
 	delete(rm.room.Participants, targetID)
+	rm.forgetParticipantUploadsLocked(targetID)
 	if targetClientID != "" {
 		delete(rm.clientToIdentity, targetClientID)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
-	_ = rm.store.SaveRoom(rm.room)
+	pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err), ""
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 
 	return OK(KickResult{
 		KickedUserID:   targetID,
@@ -652,7 +711,9 @@ func (rm *RoomManager) StartLive(identity Identity) RPCResult {
 	rm.room.Phase = PhaseLive
 	rm.room.CurrentStep = 0
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(nil)
 }
 
@@ -686,7 +747,9 @@ func (rm *RoomManager) ReturnToSetup(identity Identity) RPCResult {
 		rm.room.CurrentStep = maxStep
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(nil)
 }
 
@@ -708,7 +771,9 @@ func (rm *RoomManager) NextStep(identity Identity) RPCResult {
 	if rm.room.CurrentStep < maxStep {
 		rm.room.CurrentStep++
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			return persistenceFailure(err)
+		}
 	}
 	return OK(nil)
 }
@@ -730,7 +795,9 @@ func (rm *RoomManager) PrevStep(identity Identity) RPCResult {
 	if rm.room.CurrentStep > 0 {
 		rm.room.CurrentStep--
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			return persistenceFailure(err)
+		}
 	}
 	return OK(nil)
 }
@@ -757,9 +824,12 @@ func (rm *RoomManager) UpdatePages(identity Identity, rawPages any) RPCResult {
 		return Fail(fmt.Sprintf("页面数量不能超过 %d 个", MaxMeetingPages), ErrBadRequest)
 	}
 
-	rm.applyPagesConfigurationLocked(pages)
+	pendingUploads := rm.unreferencedUploadAssetsLocked(rm.applyPagesConfigurationLocked(pages))
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -791,6 +861,7 @@ func (rm *RoomManager) UpdatePageContent(identity Identity, pageIDInput string, 
 	if !exists {
 		return Fail("页面不存在", ErrBadRequest)
 	}
+	removedURLs := pageContentUploadURLs(rm.room.PageContents[pageID], rm.room.ID)
 	if content != nil {
 		if !isPageContentTypeValid(content.Type) {
 			return Fail("内容类型不合法", ErrBadRequest)
@@ -802,8 +873,12 @@ func (rm *RoomManager) UpdatePageContent(identity Identity, pageIDInput string, 
 	} else {
 		delete(rm.room.PageContents, pageID)
 	}
+	pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -825,10 +900,14 @@ func (rm *RoomManager) ImportLayoutTemplate(identity Identity, rawTemplate any) 
 	if !ok {
 		return Fail("编排模板格式不合法", ErrBadRequest)
 	}
-	rm.applyPagesConfigurationLocked(pages)
+	removedURLs := rm.applyPagesConfigurationLocked(pages)
 	rm.room.PageContents = contents
+	pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
@@ -882,6 +961,12 @@ func (rm *RoomManager) SubmitWork(identity Identity, pageIDInput, workURLInput, 
 		}
 		return Fail("请填写有效的 http/https 作品链接", ErrBadRequest)
 	}
+	if mode == "image" {
+		owner := rm.room.UploadOwners[workURL]
+		if owner != p.UserID && (owner != "" || p.Works[pageID].URL != workURL) {
+			return Fail("只能提交本人上传的图片", ErrNotAuthorized)
+		}
+	}
 
 	if p.Works == nil {
 		p.Works = make(map[string]ParticipantWorkSubmission)
@@ -902,45 +987,51 @@ func (rm *RoomManager) SubmitWork(identity Identity, pageIDInput, workURLInput, 
 	} else {
 		rm.room.Outcomes.URLSubmissions++
 	}
+	var pendingUploads []managedUploadAsset
 	if hadPrev && prev.URL != workURL {
-		rm.cleanupUnreferencedUploadsLocked([]string{prev.URL})
+		pendingUploads = rm.unreferencedUploadAssetsLocked([]string{prev.URL})
 	}
 	rm.room.UpdatedAt = now
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return OK(buildRoomStateSync(rm.room, p))
 }
 
 func (rm *RoomManager) UploadImageByTicket(ticketInput, mimeType string, data []byte, pageIDInput string) RPCResult {
-	rm.mu.RLock()
+	rm.uploadMu.Lock()
+	defer rm.uploadMu.Unlock()
+	rm.mu.Lock()
 	if rm.room == nil {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("房间不存在", ErrRoomNotFound)
 	}
 	if rm.room.Status != StatusActive {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("房间未处于活动状态", ErrRoomNotActive)
 	}
 	if rm.room.Phase != PhaseLive {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("仅播放阶段允许上传互动内容", ErrBadRequest)
 	}
 	ticket := normalizeTicket(ticketInput)
 	if ticket == "" {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("无效的 Ticket", ErrInvalidTicket)
 	}
 	p := findParticipantByTicket(rm.room, ticket)
 	if p == nil {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("无效的 Ticket", ErrInvalidTicket)
 	}
 	if p.Role != RoleParticipant {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("仅参与者可上传图片", ErrNotAuthorized)
 	}
 	pageID := sanitizePageID(pageIDInput)
 	if pageID == "" {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("页面 ID 无效", ErrBadRequest)
 	}
 	var targetPage *MeetingPageDefinition
@@ -951,7 +1042,7 @@ func (rm *RoomManager) UploadImageByTicket(ticketInput, mimeType string, data []
 		}
 	}
 	if targetPage == nil || targetPage.Kind != "showcase" || targetPage.SubmissionMode != "image" {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("当前页面未开启图片提交", ErrBadRequest)
 	}
 	currentPageID := ""
@@ -959,11 +1050,12 @@ func (rm *RoomManager) UploadImageByTicket(ticketInput, mimeType string, data []
 		currentPageID = rm.room.Pages[rm.room.CurrentStep].ID
 	}
 	if currentPageID != targetPage.ID {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("仅当前互动页允许上传图片", ErrBadRequest)
 	}
+	participantID := p.UserID
 	roomID := rm.room.ID
-	rm.mu.RUnlock()
+	rm.mu.Unlock()
 
 	if rm.assets == nil {
 		return Fail("存储未就绪", ErrInternal)
@@ -972,35 +1064,53 @@ func (rm *RoomManager) UploadImageByTicket(ticketInput, mimeType string, data []
 	if err != nil {
 		return Fail("请上传有效图片后再提交", ErrBadRequest)
 	}
+	rm.mu.Lock()
+	if !rm.participantUploadValidLocked(roomID, ticket, participantID, pageID) {
+		rm.mu.Unlock()
+		deleteManagedUploadURL(rm.assets, uploadURL)
+		return Fail("参与者或当前页面已变化，请重新上传", ErrBadRequest)
+	}
+	if rm.room.UploadOwners == nil {
+		rm.room.UploadOwners = make(map[string]string)
+	}
+	rm.room.UploadOwners[uploadURL] = participantID
+	if err := rm.saveRoomLocked(); err != nil {
+		rm.mu.Unlock()
+		deleteManagedUploadURL(rm.assets, uploadURL)
+		return persistenceFailure(err)
+	}
+	rm.mu.Unlock()
 	return OK(map[string]string{"url": uploadURL})
 }
 
 func (rm *RoomManager) UploadTemplateAsset(ticketInput, mimeType string, data []byte) RPCResult {
-	rm.mu.RLock()
+	rm.uploadMu.Lock()
+	defer rm.uploadMu.Unlock()
+	rm.mu.Lock()
 	if rm.room == nil {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("房间不存在", ErrRoomNotFound)
 	}
 	if rm.room.Status != StatusActive {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("房间未处于活动状态", ErrRoomNotActive)
 	}
 	if rm.room.Phase != PhaseSetup {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("仅编排阶段允许上传模板资源", ErrBadRequest)
 	}
 	ticket := normalizeTicket(ticketInput)
 	p := findParticipantByTicket(rm.room, ticket)
 	if p == nil {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("无效的 Ticket", ErrInvalidTicket)
 	}
 	if p.Role != RoleHost {
-		rm.mu.RUnlock()
+		rm.mu.Unlock()
 		return Fail("仅主持人可上传模板资源", ErrNotAuthorized)
 	}
 	roomID := rm.room.ID
-	rm.mu.RUnlock()
+	rm.mu.Unlock()
 
 	if rm.assets == nil {
 		return Fail("存储未就绪", ErrInternal)
@@ -1009,7 +1119,49 @@ func (rm *RoomManager) UploadTemplateAsset(ticketInput, mimeType string, data []
 	if err != nil {
 		return Fail("请上传有效图片后再提交", ErrBadRequest)
 	}
+	rm.mu.Lock()
+	if !rm.templateUploadValidLocked(roomID, ticket) {
+		rm.mu.Unlock()
+		deleteManagedUploadURL(rm.assets, uploadURL)
+		return Fail("主持人或编排阶段已变化，请重新上传", ErrBadRequest)
+	}
+	if rm.room.UploadOwners == nil {
+		rm.room.UploadOwners = make(map[string]string)
+	}
+	rm.room.UploadOwners[uploadURL] = p.UserID
+	if err := rm.saveRoomLocked(); err != nil {
+		rm.mu.Unlock()
+		deleteManagedUploadURL(rm.assets, uploadURL)
+		return persistenceFailure(err)
+	}
+	rm.mu.Unlock()
 	return OK(map[string]string{"url": uploadURL})
+}
+
+func (rm *RoomManager) participantUploadValidLocked(roomID, ticket, participantID, pageID string) bool {
+	if rm.room == nil || rm.room.ID != roomID || rm.room.Status != StatusActive || rm.room.Phase != PhaseLive {
+		return false
+	}
+	participant := findParticipantByTicket(rm.room, ticket)
+	if participant == nil || participant.UserID != participantID || participant.Role != RoleParticipant || !participant.Online {
+		return false
+	}
+	return rm.room.CurrentStep >= 0 && rm.room.CurrentStep < len(rm.room.Pages) && rm.room.Pages[rm.room.CurrentStep].ID == pageID
+}
+
+func (rm *RoomManager) templateUploadValidLocked(roomID, ticket string) bool {
+	if rm.room == nil || rm.room.ID != roomID || rm.room.Status != StatusActive || rm.room.Phase != PhaseSetup {
+		return false
+	}
+	participant := findParticipantByTicket(rm.room, ticket)
+	return participant != nil && participant.Role == RoleHost && participant.Online
+}
+
+func deleteManagedUploadURL(storage *AssetStorage, uploadURL string) {
+	parts := strings.Split(strings.TrimPrefix(uploadURL, UploadURLPrefix+"/"), "/")
+	if len(parts) == 2 {
+		deleteUploadAssets(storage, []managedUploadAsset{{roomID: parts[0], fileName: parts[1]}})
+	}
 }
 
 func (rm *RoomManager) RevertUpload(identity Identity, uploadURLInput string) RPCResult {
@@ -1030,9 +1182,28 @@ func (rm *RoomManager) RevertUpload(identity Identity, uploadURLInput string) RP
 	if norm == "" {
 		return Fail("上传地址无效", ErrBadRequest)
 	}
-	rm.cleanupUnreferencedUploadsLocked([]string{norm})
+	if owner := rm.room.UploadOwners[norm]; owner == "" || owner != p.UserID {
+		return Fail("只能撤销本人尚未提交的图片", ErrNotAuthorized)
+	}
+	for _, content := range rm.room.PageContents {
+		for _, referencedURL := range pageContentUploadURLs(content, rm.room.ID) {
+			if referencedURL == norm {
+				return Fail("页面正在引用该图片，不能撤销", ErrBadRequest)
+			}
+		}
+	}
+	for _, work := range p.Works {
+		if NormalizeManagedUploadURLForRoom(work.URL, rm.room.ID) == norm {
+			return Fail("作品正在引用该图片，请先更新作品", ErrBadRequest)
+		}
+	}
+	delete(rm.room.UploadOwners, norm)
+	pendingUploads := rm.unreferencedUploadAssetsLocked([]string{norm})
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
+	deleteUploadAssets(rm.assets, pendingUploads)
 	return OK(map[string]bool{"reverted": true})
 }
 
@@ -1089,7 +1260,9 @@ func (rm *RoomManager) LabRequest(identity Identity, action string, payload map[
 			}
 		}
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			return persistenceFailure(err)
+		}
 	}
 
 	return OK(ProjectLab(rm.room.Lab, p.UserID, isHost, online))
@@ -1119,7 +1292,9 @@ func (rm *RoomManager) HostPeer(identity Identity, action string, payload map[st
 		return Fail(errMsg, ErrBadRequest)
 	}
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(map[string]bool{"done": true})
 }
 
@@ -1189,7 +1364,9 @@ func (rm *RoomManager) AnswerPeer(identity Identity, payload map[string]any) RPC
 		}
 		p.AnsweredPeer = &ballot
 		rm.room.UpdatedAt = time.Now().UnixMilli()
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			return persistenceFailure(err)
+		}
 	}
 	return OK(map[string]string{"ballot": ballot})
 }
@@ -1227,7 +1404,9 @@ func (rm *RoomManager) HostCheckIn(identity Identity, action string, roundRaw an
 				Open:  true,
 			})
 			rm.room.UpdatedAt = time.Now().UnixMilli()
-			_ = rm.store.SaveRoom(rm.room)
+			if err := rm.saveRoomLocked(); err != nil {
+				return persistenceFailure(err)
+			}
 		}
 	case "close":
 		roundNum, ok := toStrictInt(roundRaw)
@@ -1241,7 +1420,9 @@ func (rm *RoomManager) HostCheckIn(identity Identity, action string, roundRaw an
 		if target.Open {
 			target.Open = false
 			rm.room.UpdatedAt = time.Now().UnixMilli()
-			_ = rm.store.SaveRoom(rm.room)
+			if err := rm.saveRoomLocked(); err != nil {
+				return persistenceFailure(err)
+			}
 		}
 	case "list":
 		// read-only
@@ -1291,7 +1472,9 @@ func (rm *RoomManager) AnswerCheckIn(identity Identity, roundRaw any, choiceRaw 
 	r := active.Round
 	p.AnsweredCheckInRound = &r
 	rm.room.UpdatedAt = time.Now().UnixMilli()
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return persistenceFailure(err)
+	}
 	return OK(map[string]int{"round": active.Round})
 }
 
@@ -1332,11 +1515,15 @@ func (rm *RoomManager) OnClientDisconnected(clientID string) bool {
 	p.Online = false
 	p.LastSeenAt = time.Now().UnixMilli()
 	rm.room.UpdatedAt = p.LastSeenAt
-	_ = rm.store.SaveRoom(rm.room)
+	if err := rm.saveRoomLocked(); err != nil {
+		return false
+	}
 	return true
 }
 
 func (rm *RoomManager) CleanupExpired(now time.Time) CleanupResult {
+	rm.uploadMu.Lock()
+	defer rm.uploadMu.Unlock()
 	rm.mu.Lock()
 	defer rm.mu.Unlock()
 
@@ -1356,22 +1543,32 @@ func (rm *RoomManager) CleanupExpired(now time.Time) CleanupResult {
 	if len(expired) > 0 {
 		var removedURLs []string
 		for _, p := range expired {
-			res.RemovedParticipants = append(res.RemovedParticipants, toPublicParticipant(p))
 			removedURLs = append(removedURLs, collectManagedUploadURLs(p.Works, rm.room.ID)...)
 			ForgetLabMember(rm.room.Lab, p.UserID)
 			delete(rm.room.Participants, p.UserID)
+			rm.forgetParticipantUploadsLocked(p.UserID)
 			if p.ClientID != "" {
 				delete(rm.clientToIdentity, p.ClientID)
 			}
 		}
-		rm.cleanupUnreferencedUploadsLocked(removedURLs)
+		pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
 		rm.room.UpdatedAt = nowMs
-		_ = rm.store.SaveRoom(rm.room)
+		if err := rm.saveRoomLocked(); err != nil {
+			res.Errors = append(res.Errors, err)
+			return res
+		}
+		for _, p := range expired {
+			res.RemovedParticipants = append(res.RemovedParticipants, toPublicParticipant(p))
+		}
+		deleteUploadAssets(rm.assets, pendingUploads)
 	}
 
 	if _, hostAlive := rm.room.Participants[rm.room.HostID]; !hostAlive {
-		res.ClosedRooms = append(res.ClosedRooms, CloseReasonHostTimeout)
-		rm.closeRoomLocked()
+		if err := rm.closeRoomLocked(); err != nil {
+			res.Errors = append(res.Errors, err)
+		} else {
+			res.ClosedRooms = append(res.ClosedRooms, CloseReasonHostTimeout)
+		}
 	}
 	return res
 }
@@ -1440,43 +1637,88 @@ func (rm *RoomManager) authorizeLocked(identity Identity) *RoomParticipant {
 	return p
 }
 
-func (rm *RoomManager) detachClientLocked(clientID string) {
+func (rm *RoomManager) detachClientLocked(clientID string) error {
 	if clientID == "" {
-		return
+		return nil
 	}
 	oldIdent, ok := rm.clientToIdentity[clientID]
 	if !ok {
-		return
+		return nil
 	}
 	delete(rm.clientToIdentity, clientID)
 	if rm.room == nil {
-		return
+		return nil
 	}
 	oldP, exists := rm.room.Participants[oldIdent.UserID]
 	if !exists || oldP.SessionID != oldIdent.SessionID {
-		return
+		return nil
 	}
 	oldP.ClientID = ""
 	oldP.Online = false
 	oldP.LastSeenAt = time.Now().UnixMilli()
 	rm.room.UpdatedAt = oldP.LastSeenAt
-	_ = rm.store.SaveRoom(rm.room)
+	return rm.saveRoomLocked()
 }
 
-func (rm *RoomManager) closeRoomLocked() {
-	roomID := ""
-	if rm.room != nil {
-		roomID = rm.room.ID
+func (rm *RoomManager) saveRoomLocked() error {
+	if rm.room == nil {
+		if err := rm.store.ClearAll(); err != nil {
+			return err
+		}
+		rm.committedRoom = nil
+		rm.committedClients = make(map[string]Identity)
+		return nil
+	}
+	if err := rm.store.SaveRoom(rm.room); err != nil {
+		rm.room = cloneRoom(rm.committedRoom)
+		rm.clientToIdentity = make(map[string]Identity, len(rm.committedClients))
+		for clientID, identity := range rm.committedClients {
+			rm.clientToIdentity[clientID] = identity
+		}
+		return err
+	}
+	rm.committedRoom = cloneRoom(rm.room)
+	rm.committedClients = make(map[string]Identity, len(rm.clientToIdentity))
+	for clientID, identity := range rm.clientToIdentity {
+		rm.committedClients[clientID] = identity
+	}
+	return nil
+}
+
+func persistenceFailure(err error) RPCResult {
+	if errors.Is(err, errRoomStateTooLarge) {
+		return Fail("房间数据总量超过 32 MiB，请精简画布或拆分场次后再保存", ErrBadRequest)
+	}
+	return Fail("房间状态保存失败，请重试", ErrInternal)
+}
+
+func (rm *RoomManager) closeRoomLocked() error {
+	if rm.room == nil {
+		return nil
+	}
+	roomID := rm.room.ID
+	previous := rm.room
+	if err := rm.store.ClearAll(); err != nil {
+		rm.room = previous
+		return err
 	}
 	rm.clientToIdentity = make(map[string]Identity)
+	rm.committedClients = make(map[string]Identity)
 	rm.room = nil
-	_ = rm.store.ClearAll()
+	rm.committedRoom = nil
 	if rm.assets != nil && roomID != "" {
-		_ = rm.assets.DeleteRoom(roomID)
+		if err := rm.assets.DeleteRoom(roomID); err != nil {
+			log.Printf("closed room %s left upload files requiring manual cleanup: %v", roomID, err)
+		}
 	}
+	return nil
 }
 
-func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefinition) {
+func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefinition) []string {
+	var removedURLs []string
+	for _, content := range rm.room.PageContents {
+		removedURLs = append(removedURLs, pageContentUploadURLs(content, rm.room.ID)...)
+	}
 	rm.room.Pages = pages
 	validIDs := make(map[string]bool, len(pages))
 	showcaseModes := make(map[string]string)
@@ -1497,7 +1739,6 @@ func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefiniti
 		}
 	}
 
-	var removedURLs []string
 	for _, p := range rm.room.Participants {
 		if len(p.Works) == 0 {
 			continue
@@ -1515,16 +1756,94 @@ func (rm *RoomManager) applyPagesConfigurationLocked(pages []MeetingPageDefiniti
 			p.Works = nil
 		}
 	}
-	rm.cleanupUnreferencedUploadsLocked(removedURLs)
-	maxStep := max(0, len(pages)-1)
-	if rm.room.CurrentStep > maxStep {
-		rm.room.CurrentStep = maxStep
+	return removedURLs
+}
+
+type managedUploadAsset struct {
+	roomID   string
+	fileName string
+}
+
+func pageContentUploadURLs(content PageContent, roomID string) []string {
+	if content.Type == "image" {
+		if normalized := NormalizeManagedUploadURLForRoom(content.Content, roomID); normalized != "" {
+			return []string{normalized}
+		}
+		return nil
+	}
+	if content.Type != "canvas" {
+		return nil
+	}
+	var scene any
+	if json.Unmarshal([]byte(content.Content), &scene) != nil {
+		return nil
+	}
+	urls := make([]string, 0)
+	var visit func(any)
+	visit = func(value any) {
+		switch typed := value.(type) {
+		case map[string]any:
+			for _, child := range typed {
+				visit(child)
+			}
+		case []any:
+			for _, child := range typed {
+				visit(child)
+			}
+		case string:
+			if normalized := NormalizeManagedUploadURLForRoom(typed, roomID); normalized != "" {
+				urls = append(urls, normalized)
+			}
+		}
+	}
+	visit(scene)
+	return urls
+}
+
+func (rm *RoomManager) PruneOrphanUploads() error {
+	if rm.assets == nil {
+		return nil
+	}
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	activeRoomID := ""
+	retained := make(map[string]bool)
+	if rm.room != nil {
+		activeRoomID = rm.room.ID
+		for url := range rm.room.UploadOwners {
+			if normalized := NormalizeManagedUploadURLForRoom(url, activeRoomID); normalized != "" {
+				retained[path.Base(normalized)] = true
+			}
+		}
+		for _, participant := range rm.room.Participants {
+			for _, work := range participant.Works {
+				if normalized := NormalizeManagedUploadURLForRoom(work.URL, activeRoomID); normalized != "" {
+					retained[path.Base(normalized)] = true
+				}
+			}
+		}
+		for _, content := range rm.room.PageContents {
+			for _, url := range pageContentUploadURLs(content, activeRoomID) {
+				retained[path.Base(url)] = true
+			}
+		}
+	}
+	return rm.assets.PruneOrphans(activeRoomID, func(fileName string) bool {
+		return retained[fileName]
+	})
+}
+
+func (rm *RoomManager) forgetParticipantUploadsLocked(userID string) {
+	for url, owner := range rm.room.UploadOwners {
+		if owner == userID {
+			delete(rm.room.UploadOwners, url)
+		}
 	}
 }
 
-func (rm *RoomManager) cleanupUnreferencedUploadsLocked(urls []string) {
-	if rm.assets == nil || rm.room == nil || len(urls) == 0 {
-		return
+func (rm *RoomManager) unreferencedUploadAssetsLocked(urls []string) []managedUploadAsset {
+	if rm.room == nil || len(urls) == 0 {
+		return nil
 	}
 	referenced := make(map[string]bool)
 	for _, p := range rm.room.Participants {
@@ -1534,15 +1853,34 @@ func (rm *RoomManager) cleanupUnreferencedUploadsLocked(urls []string) {
 			}
 		}
 	}
+	for _, content := range rm.room.PageContents {
+		for _, norm := range pageContentUploadURLs(content, rm.room.ID) {
+			referenced[norm] = true
+		}
+	}
+	assets := make([]managedUploadAsset, 0, len(urls))
+	seen := make(map[string]bool)
 	for _, raw := range urls {
 		norm := NormalizeManagedUploadURLForRoom(raw, rm.room.ID)
-		if norm == "" || referenced[norm] {
+		if norm == "" || referenced[norm] || seen[norm] {
 			continue
 		}
-		tail := strings.TrimPrefix(norm, UploadURLPrefix+"/")
-		parts := strings.Split(tail, "/")
+		seen[norm] = true
+		parts := strings.Split(strings.TrimPrefix(norm, UploadURLPrefix+"/"), "/")
 		if len(parts) == 2 {
-			_ = rm.assets.DeleteObject(parts[0], parts[1])
+			assets = append(assets, managedUploadAsset{roomID: parts[0], fileName: parts[1]})
+		}
+	}
+	return assets
+}
+
+func deleteUploadAssets(storage *AssetStorage, assets []managedUploadAsset) {
+	if storage == nil {
+		return
+	}
+	for _, asset := range assets {
+		if err := storage.DeleteObject(asset.roomID, asset.fileName); err != nil {
+			log.Printf("upload cleanup failed for room %s: %v", asset.roomID, err)
 		}
 	}
 }

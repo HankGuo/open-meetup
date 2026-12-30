@@ -10,19 +10,31 @@
     "start": "node ./scripts/meetup-cli.cjs start",
     "stop": "node ./scripts/meetup-cli.cjs stop",
     "logs": "node ./scripts/meetup-cli.cjs logs",
-    "test": "npm run build && npm run test:server && npm run test:client",
-    "test:e2e": "node scripts/smoke-lab.cjs",
+    "test": "npm run build && npm run test:unit && npm run test:integration && npm run test:e2e:run && npm run test:performance && npm run test:docs",
+    "test:docs": "node scripts/check-docs.cjs",
+    "test:performance": "go test ./internal/meetup -run TestLargeCanvasFiftyBallotsLatency -v -count=1 -timeout=60s",
+    "test:unit": "npm run test:server && npm run test:client",
+    "test:integration": "go test -race . ./internal/...",
+    "test:e2e": "npm run build --workspace client && npm run build:go && npm run test:e2e:run",
+    "test:e2e:run": "node scripts/smoke-entry.cjs && node scripts/smoke-outcomes.cjs && node scripts/smoke-showcase.cjs && node scripts/smoke-peer.cjs && node scripts/smoke-lab.cjs",
+    "test:e2e:load": "npm run build:go && node scripts/smoke-50-clients.cjs --binary ./open-meetup --count 50",
     "test:server": "node --test server/test/*.test.js",
     "test:client": "npm run test --workspace client",
-    "build": "cd server && npm run build && cd ../client && npm run build",
+    "test:client:coverage": "npm run test --workspace client -- --coverage",
+    "test:go:coverage": "node -e \"require('fs').mkdirSync('.tmp/coverage',{recursive:true})\" && go test -race -coverprofile=.tmp/coverage/go.out . ./internal/... && node scripts/check-go-coverage.cjs .tmp/coverage/go.out 75",
+    "build": "npm run build:workspaces && npm run build:go",
+    "build:workspaces": "cd server && npm run build && cd ../client && npm run build",
+    "build:go": "go build -o open-meetup .",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "format": "prettier . --check",
     "format:write": "prettier . --write",
+    "licenses": "node scripts/third-party-notices.cjs",
     "prepare": "husky",
     "lint-staged": "lint-staged",
     "install:all": "npm install && cd server && npm install && cd ../client && npm install",
-    "sim:bulk-join": "node scripts/bulk-join-simulator/simulate-bulk-join.cjs"
+    "sim:bulk-join": "node scripts/bulk-join-simulator/simulate-bulk-join.cjs",
+    "demo:record": "npm run build --workspace client && npm run build:go && node scripts/record-demo.cjs"
   },
   "lint-staged": {
     "*.{js,cjs,mjs,ts,tsx,css,json,md}": [
@@ -45,6 +57,7 @@
   },
   "overrides": {
     "nanoid": "5.1.16",
-    "lodash-es": "4.18.1"
+    "lodash-es": "4.18.1",
+    "katex": "0.18.2"
   }
 }
