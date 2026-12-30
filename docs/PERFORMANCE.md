@@ -83,10 +83,10 @@ A dedicated production-like Go test (`TestLargeCanvasFiftyBallotsLatency`, built
 
 | Signal                                              | Isolated run | Full-suite run |
 | --------------------------------------------------- | -----------: | -------------: |
-| 50 sequential joins with an `8,000,000`-byte canvas |    `3.554 s` |      `6.880 s` |
-| 50 concurrent first-ballot RPCs, p50                |  `119.58 ms` |    `365.43 ms` |
-| 50 concurrent first-ballot RPCs, p95                |  `219.13 ms` |    `643.95 ms` |
-| Maximum ballot latency                              |  `228.21 ms` |    `664.79 ms` |
+| 50 sequential joins with an `8,000,000`-byte canvas |    `3.554 s` |      `3.641 s` |
+| 50 concurrent first-ballot RPCs, p50                |  `119.58 ms` |    `123.43 ms` |
+| 50 concurrent first-ballot RPCs, p95                |  `219.13 ms` |    `228.06 ms` |
+| Maximum ballot latency                              |  `228.21 ms` |    `236.69 ms` |
 
 The test requires p95 below `2s`; `npm test` runs it after the browser journeys. Race-enabled tests separately cover correctness, store failures and connection races. A diagnostic 8MB JSON decode took `30.9ms` in a normal build versus `1.033s` with race instrumentation on this host, so race timings are not presented as venue latency.
 

@@ -101,14 +101,14 @@ All browser scripts use ephemeral loopback ports and synthetic data. They also r
 
 Coverage is a ratchet: thresholds can rise with tested behavior, but must not be lowered to make a change pass.
 
-Current local snapshot, 2026-12-31: 31 client test files with 123 tests. Browser, Go integration/race, persistence-failure and load suites run separately.
+Current local snapshot, 2026-12-31: 31 client test files with 125 tests. Browser, Go integration/race, persistence-failure and load suites run separately.
 
 | Measurement                                 | Statements |                    Branches | Functions |
 | ------------------------------------------- | ---------: | --------------------------: | --------: |
-| Go `internal/meetup`                        |    `79.7%` | reported by `go tool cover` |         — |
-| Go total, including the small process entry |    `78.6%` |                           — |         — |
-| Client overall                              |   `82.56%` |                    `76.92%` |  `74.29%` |
-| Client root modules                         |   `81.87%` |                    `89.11%` |  `95.91%` |
+| Go `internal/meetup`                        |    `80.5%` | reported by `go tool cover` |         — |
+| Go total, including the small process entry |    `79.7%` |                           — |         — |
+| Client overall                              |    `82.4%` |                    `76.99%` |  `74.43%` |
+| Client root modules                         |   `82.78%` |                    `88.73%` |     `96%` |
 | `client/src/socket.ts`                      |   `93.83%` |                    `83.09%` |    `100%` |
 | `client/src/context/MeetingContext.tsx`     |   `72.36%` |                    `55.88%` |  `81.81%` |
 | `client/src/components/Lobby.tsx`           |     `100%` |                    `95.45%` |    `100%` |

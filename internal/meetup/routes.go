@@ -239,6 +239,7 @@ func staticCacheControl(requestPath string) string {
 func (s *Service) handleHealth(e *core.RequestEvent) error {
 	return e.JSON(http.StatusOK, map[string]any{
 		"status":               "ok",
+		"storageDegraded":      s.Rooms.StorageDegraded(),
 		"engine":               "pocketbase-go",
 		"activeRooms":          s.Rooms.GetActiveRoomCount(),
 		"activeClients":        s.Broker.ActiveClientCount(),
@@ -834,7 +835,7 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 	if !streamMode {
 		summary := s.Aggregator.Aggregate(e.Request.Context(), room, nil)
 		if err := s.Rooms.SaveCoCreateSummary(room.ID, summary); err != nil {
-			return e.JSON(http.StatusInternalServerError, map[string]any{"error": "保存共创汇总失败，请重试"})
+			return e.JSON(http.StatusServiceUnavailable, map[string]string{"error": storageFailure().Error.Message})
 		}
 		s.Broker.BroadcastRoom("cocreate:summary", summary)
 		return e.JSON(http.StatusOK, summary)
@@ -855,7 +856,8 @@ func (s *Service) handleCoCreateAggregate(e *core.RequestEvent) error {
 		_ = rc.Flush()
 	})
 	if err := s.Rooms.SaveCoCreateSummary(room.ID, summary); err != nil {
-		_, _ = fmt.Fprintf(e.Response, "event: error\ndata: %s\n\n", `{"error":"保存共创汇总失败，请重试"}`)
+		raw, _ := json.Marshal(storageFailure().Error)
+		_, _ = fmt.Fprintf(e.Response, "event: failed\ndata: %s\n\n", raw)
 		_ = rc.Flush()
 		return nil
 	}

@@ -20,7 +20,7 @@ Workshop software often assumes registration, a stable internet connection and a
 - **Shared canvas and showcase** — present Excalidraw pages and collect URL or image submissions.
 - **Reusable ZIP templates** — carry pages, canvas data and referenced images to another host machine.
 - **Durable room recovery** — restore the active room, tickets and workshop progress from SQLite after a process restart.
-- **Portable outcomes** — export anonymous counters, personal improvement notes, and self-contained Markdown or HTML reports.
+- **Portable outcomes** — export anonymous counters, personal improvement notes, self-contained Markdown/HTML reports and an offline facilitator debrief.
 
 ## Scope
 
@@ -70,7 +70,7 @@ npm run logs
 npm stop
 ```
 
-`npm start` generates a strong host password when one is not supplied. Use an explicit password for a real workshop and keep it separate from participant tickets.
+`npm start` and a direct binary launch generate a strong host password when one is not supplied. Use an explicit password for a real workshop and keep it separate from participant tickets.
 
 ## A facilitator's first run
 
@@ -160,3 +160,8 @@ This starts an isolated loopback server, performs the real workflow, saves nine 
 ## License
 
 [MIT](./LICENSE) © Open Meetup contributors. See [third-party notices](./THIRD_PARTY_NOTICES.md) for bundled dependency licenses.
+
+## Author & Links
+
+- **HANK**（五花肉 / 算力白肉）· Chengdu AI & FDE practitioner · [aichi.food](https://aichi.food/)
+- **RAYDA-TECH · 睿达技术 · 成都** · [rayda-tech.com](https://rayda-tech.com/)

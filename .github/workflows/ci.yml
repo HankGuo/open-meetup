@@ -78,7 +78,9 @@ jobs:
       - name: Install Chromium for browser acceptance tests
         run: npx playwright install --with-deps chromium
 
-      - name: Run entry, outcomes, showcase, peer and trial-lab browser journeys
+      - name: Run entry, outcomes, showcase, peer and native Field Lab browser journeys
+        env:
+          OPEN_MEETUP_BINARY: ./open-meetup
         run: npm run test:e2e:run
 
       - name: Measure large-canvas join and ballot latency

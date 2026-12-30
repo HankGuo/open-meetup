@@ -238,6 +238,32 @@ type RoomManager struct {
 	committedRoom    *Room
 	clientToIdentity map[string]Identity
 	committedClients map[string]Identity
+	storageDegraded  bool
+}
+
+func (rm *RoomManager) recordStorageResultLocked(operation string, err error) {
+	if errors.Is(err, errRoomStateTooLarge) {
+		return
+	}
+	degraded := err != nil
+	if degraded != rm.storageDegraded {
+		if degraded {
+			log.Printf("open-meetup: %s failed (%T); workshop storage is degraded", operation, err)
+		} else {
+			log.Print("open-meetup: workshop storage has recovered")
+		}
+	}
+	rm.storageDegraded = degraded
+}
+
+func (rm *RoomManager) StorageDegraded() bool {
+	rm.mu.RLock()
+	defer rm.mu.RUnlock()
+	return rm.storageDegraded
+}
+
+func storageFailure() RPCResult {
+	return Fail("未能确认保存。请查看服务存储状态，刷新确认后再试。", ErrStorageUnavailable)
 }
 
 func NewRoomManager(cfg Config, store RoomStore, assets *AssetStorage) (*RoomManager, error) {
@@ -608,7 +634,7 @@ func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
 
 	if p.Role == RoleHost {
 		if err := rm.closeRoomLocked(); err != nil {
-			return LeaveResult{OK: false, Error: &ErrorResponse{Message: "房间关闭清理失败，请重试", Code: ErrInternal}}
+			return LeaveResult{OK: false, Error: storageFailure().Error}
 		}
 		return LeaveResult{OK: true, RoomClosed: true, Reason: CloseReasonHostLeft}
 	}
@@ -624,7 +650,7 @@ func (rm *RoomManager) LeaveRoom(identity Identity) LeaveResult {
 
 	pendingUploads := rm.unreferencedUploadAssetsLocked(removedURLs)
 	if err := rm.saveRoomLocked(); err != nil {
-		return LeaveResult{OK: false, Error: &ErrorResponse{Message: "房间状态保存失败，请重试", Code: ErrInternal}}
+		return LeaveResult{OK: false, Error: storageFailure().Error}
 	}
 	deleteUploadAssets(rm.assets, pendingUploads)
 	return LeaveResult{OK: true, RoomClosed: false}
@@ -962,6 +988,14 @@ func (rm *RoomManager) SubmitWork(identity Identity, pageIDInput, workURLInput, 
 		return Fail("请填写有效的 http/https 作品链接", ErrBadRequest)
 	}
 	if mode == "image" {
+		if rm.assets == nil {
+			return Fail("图片存储未就绪", ErrInternal)
+		}
+		roomID, fileName, found := strings.Cut(strings.TrimPrefix(workURL, UploadURLPrefix+"/"), "/")
+		complete, err := rm.assets.HasObject(roomID, fileName)
+		if !found || err != nil || !complete {
+			return Fail("图片不存在或未上传完成，请重新上传", ErrBadRequest)
+		}
 		owner := rm.room.UploadOwners[workURL]
 		if owner != p.UserID && (owner != "" || p.Works[pageID].URL != workURL) {
 			return Fail("只能提交本人上传的图片", ErrNotAuthorized)
@@ -1662,7 +1696,9 @@ func (rm *RoomManager) detachClientLocked(clientID string) error {
 
 func (rm *RoomManager) saveRoomLocked() error {
 	if rm.room == nil {
-		if err := rm.store.ClearAll(); err != nil {
+		err := rm.store.ClearAll()
+		rm.recordStorageResultLocked("clear room", err)
+		if err != nil {
 			return err
 		}
 		rm.committedRoom = nil
@@ -1670,6 +1706,7 @@ func (rm *RoomManager) saveRoomLocked() error {
 		return nil
 	}
 	if err := rm.store.SaveRoom(rm.room); err != nil {
+		rm.recordStorageResultLocked("save room", err)
 		rm.room = cloneRoom(rm.committedRoom)
 		rm.clientToIdentity = make(map[string]Identity, len(rm.committedClients))
 		for clientID, identity := range rm.committedClients {
@@ -1677,6 +1714,7 @@ func (rm *RoomManager) saveRoomLocked() error {
 		}
 		return err
 	}
+	rm.recordStorageResultLocked("save room", nil)
 	rm.committedRoom = cloneRoom(rm.room)
 	rm.committedClients = make(map[string]Identity, len(rm.clientToIdentity))
 	for clientID, identity := range rm.clientToIdentity {
@@ -1689,7 +1727,7 @@ func persistenceFailure(err error) RPCResult {
 	if errors.Is(err, errRoomStateTooLarge) {
 		return Fail("房间数据总量超过 32 MiB，请精简画布或拆分场次后再保存", ErrBadRequest)
 	}
-	return Fail("房间状态保存失败，请重试", ErrInternal)
+	return storageFailure()
 }
 
 func (rm *RoomManager) closeRoomLocked() error {
@@ -1698,7 +1736,9 @@ func (rm *RoomManager) closeRoomLocked() error {
 	}
 	roomID := rm.room.ID
 	previous := rm.room
-	if err := rm.store.ClearAll(); err != nil {
+	err := rm.store.ClearAll()
+	rm.recordStorageResultLocked("clear room", err)
+	if err != nil {
 		rm.room = previous
 		return err
 	}

@@ -27,7 +27,7 @@ npm start -- --host-password='use-a-unique-local-secret' --port 8080
 npm run logs
 ```
 
-`npm start` generates a strong password when none is supplied. Save it before letting participants join. The standalone binary accepts `serve --http=0.0.0.0:8080 --host-password='use-a-unique-local-secret'`.
+`npm start` and a direct binary launch generate a strong password when none is supplied. Save it before letting participants join. The standalone binary accepts `serve --http=0.0.0.0:8080 --host-password='use-a-unique-local-secret'`.
 
 Use `npm stop` for the source-checkout CLI, or send `SIGTERM` to a directly launched process. Export required outcomes before intentionally ending a room.
 
@@ -52,7 +52,7 @@ Use `npm stop` for the source-checkout CLI, or send `SIGTERM` to a directly laun
 - **Participant disconnect:** the seat remains for the configured grace period. An unfinished first trial may be reassigned by the facilitator; original-tester verification remains unresolved when that tester is gone.
 - **Host process restart:** start with the same data directory. SQLite restores the room and marks seats for reconnection. Tickets and workshop progress are retained.
 - **Slow SSE client:** a full queue closes that stream. Reconnection obtains an authoritative snapshot instead of silently skipping a content update.
-- **Storage failure:** the action reports an error and the previous committed snapshot remains authoritative. Retry after restoring disk availability. Do not treat an error toast as a successful submission.
+- **Storage failure:** the action reports `STORAGE_UNAVAILABLE` and the previous committed snapshot remains authoritative. `/health.storageDegraded` records the latest persistence attempt. Retry after restoring disk availability and refreshing the room state; an error toast is not a successful submission.
 - **Interrupted upload:** the server writes a temporary file and atomically renames it after completion. Startup pruning removes unreferenced leftovers and old room directories; any pruning error is logged for operator review.
 
 ## Outcomes and shutdown

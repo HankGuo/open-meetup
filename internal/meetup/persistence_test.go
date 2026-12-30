@@ -126,7 +126,7 @@ func TestClearFailureKeepsRoomAndDoesNotBroadcastClosure(t *testing.T) {
 
 func assertPersistenceError(t *testing.T, result rpcEnvelope) {
 	t.Helper()
-	if result.Success || result.Error == nil || result.Error.Code != ErrInternal {
+	if result.Success || result.Error == nil || result.Error.Code != ErrStorageUnavailable {
 		t.Fatalf("expected a visible persistence error, got %+v", result)
 	}
 }

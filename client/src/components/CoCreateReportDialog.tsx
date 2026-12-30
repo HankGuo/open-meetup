@@ -229,6 +229,11 @@ export function CoCreateReportDialog({ onDismiss }: { onDismiss: () => void }) {
               const parsed = JSON.parse(payload);
               if (currentEvent === 'chunk' && typeof parsed.delta === 'string') {
                 setStreamPreview((prev) => prev + parsed.delta);
+              } else if (currentEvent === 'failed') {
+                setStreamPreview('');
+                setStatusMessage(
+                  typeof parsed.message === 'string' ? parsed.message : '未能确认保存，请重试。',
+                );
               } else if (currentEvent === 'done') {
                 setSummary(parsed as CoCreateSummary);
                 setStreamPreview('');

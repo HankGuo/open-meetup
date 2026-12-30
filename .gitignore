@@ -40,3 +40,5 @@ server/test/__tmp-security__/
 server/uploads/
 pb_data/
 /open-meetup
+
+/event-data/

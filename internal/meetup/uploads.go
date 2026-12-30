@@ -96,6 +96,21 @@ func (s *AssetStorage) PutObject(roomID, fileName string, data []byte) error {
 	return os.Rename(temporaryPath, filePath)
 }
 
+func (s *AssetStorage) HasObject(roomID, fileName string) (bool, error) {
+	_, filePath, ok := s.resolveSafePath(roomID, fileName)
+	if !ok {
+		return false, nil
+	}
+	info, err := os.Lstat(filePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().IsRegular() && info.Size() > 0, nil
+}
+
 func (s *AssetStorage) GetObject(roomID, fileName string) (*StoredAsset, error) {
 	_, filePath, ok := s.resolveSafePath(roomID, fileName)
 	if !ok {

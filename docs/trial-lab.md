@@ -9,7 +9,7 @@
 3. 主持人确认在线数，点「冻结任务并分配」。每人看「我要体验」，去对应展位，不听作者提示，独立尝试，再记录成功或卡住的具体一步。所有人都须留在房间里。未提交的登记、初测、修改和复验草稿会按当前用户、轮次、阶段和任务保存在本机浏览器，关闭面板或刷新后可恢复；主动清理本房间凭证会一并清除这些草稿。
 4. 如果有人断线，先留时间重连。仍未回来，旁听者可「加入候补」，主持人点「给离线任务补位」。只转派离线且没有初测结果的任务，不抢在线者的任务。找不到替补则保留缺口。
 5. 主持人点「发回反馈，开始复验」并确认。作者只看自己收到的记录。修好后写清改动，点「请原体验者复验」。**作者写了已改，不等于复验通过**。原体验者用原任务再做一次，可反馈仍卡住。已交记录锁定，每条卡点最多一次复验。
-6. 主持人「结束互测」后下载数字汇总 CSV；作者「保存个人改进单」得到文本（包含自己作品的评语，分享前请检查）。正式结束房间或覆盖上一轮之前务必保存。提前结束也会把已交反馈交给作者，不能继续初测或复验。
+6. 主持人「结束互测」后可下载不含私人评语的离线交接 HTML 和数字汇总 CSV；作者「保存个人改进单」得到文本（包含自己作品的评语，分享前请检查）。正式结束房间或覆盖上一轮之前务必保存。提前结束也会把已交反馈交给作者，不能继续初测或复验。
 
 ## 计数和限制
 
@@ -28,6 +28,6 @@
 
 ## Verify
 
-Run `npm ci`, `npm test`, `npm run lint` and `npm run format`. With Playwright and Chromium available, run `node scripts/smoke-lab.cjs` (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the real Go single binary on loopback and uses one host and three independent mobile browser contexts. It also kills and restarts the actual server during remediation, then verifies the original tester can complete the pending retest. The Go integration suite separately exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
+Run `npm ci`, `npm test`, `npm run lint` and `npm run format`. With Playwright and Chromium available, run `node scripts/smoke-lab.cjs` (optional `CHROMIUM_PATH`, `LAB_SHOTS`). It launches the real Go single binary on loopback and uses one host and three independent mobile browser contexts. It also kills and restarts the actual server during remediation, verifies the original tester can complete the pending retest, and opens the downloaded aggregate debrief in a browser with networking disabled. The Go integration suite separately exercises an offline volunteer replacement, access boundaries and stale requests. The 500 × 3 unit fixture checks assignment invariants, not simultaneous venue throughput.
 
 Related designs: [FeedbackFruits peer allocation](https://help.feedbackfruits.com/hc/en-us/articles/37317127429010-Peer-Review-For-Teachers-Setting-up-NEW-UI), [Canvas late allocations](https://community.instructure.com/en/instructure/kb/articles/660698-unknown), [Maze task outcomes](https://help.maze.co/articles/6580904349-prototype-test-understanding-your-prototype-test-results). This implementation focuses on in-room remediation rather than LMS grades or instrumented click-path analysis.

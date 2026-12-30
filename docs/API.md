@@ -18,6 +18,7 @@ All production requests are same-origin. No internet API is required.
   "socketPingIntervalMs": 10000,
   "socketPingTimeoutMs": 10000,
   "llmConfigured": false,
+  "storageDegraded": false,
   "lanUrls": ["http://192.168.1.20:8080"]
 }
 ```
@@ -121,7 +122,7 @@ Responses use the same envelope for successes and domain failures:
 type RPCResult<T> = { success: true; data: T } | { success: false; error: { message: string; code: string } };
 ```
 
-Common error codes include `BAD_REQUEST`, `NOT_AUTHENTICATED`, `NOT_AUTHORIZED`, `SESSION_ACTIVE`, `SESSION_EXPIRED`, `ROOM_NOT_FOUND`, `ROOM_FULL` and `RATE_LIMITED`.
+Common error codes include `BAD_REQUEST`, `NOT_AUTHENTICATED`, `NOT_AUTHORIZED`, `SESSION_ACTIVE`, `SESSION_EXPIRED`, `ROOM_NOT_FOUND`, `ROOM_FULL`, `RATE_LIMITED` and `STORAGE_UNAVAILABLE`. A storage failure means the mutation was not acknowledged; refresh the authoritative state before retrying.
 
 ### Room lifecycle
 

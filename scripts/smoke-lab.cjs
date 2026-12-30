@@ -5,17 +5,20 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const os = require('node:os');
+const { pathToFileURL } = require('node:url');
 const { startServer, HOST_PASSWORD } = require('./go-server-harness.cjs');
-const click = (p, name) => p.getByRole('button', { name, exact: true }).click();
-async function shot(p, name) {
-  const panel = p.locator('dialog.lab');
-  assert.ok(await panel.evaluate((el) => el.scrollWidth <= el.clientWidth));
+
+const click = (page, name) => page.getByRole('button', { name, exact: true }).click();
+async function shot(page, name) {
+  const panel = page.locator('dialog.lab');
+  assert.ok(await panel.evaluate((element) => element.scrollWidth <= element.clientWidth));
   if (process.env.LAB_SHOTS)
     await panel.screenshot({ path: path.join(process.env.LAB_SHOTS, name + '.png') });
 }
+
 async function smoke() {
   const recovery = await fs.mkdtemp(path.join(os.tmpdir(), 'open-meetup-lab-'));
-  const serverOptions = { dataDir: recovery };
+  const serverOptions = { dataDir: recovery, binary: process.env.OPEN_MEETUP_BINARY || undefined };
   let server;
   let browser;
   const errors = [];
@@ -23,21 +26,24 @@ async function smoke() {
     server = await startServer(serverOptions);
     const health = await fetch(server.baseUrl + '/health');
     assert.equal(health.status, 200);
-    assert.equal((await health.json()).engine, 'pocketbase-go');
+    const healthStatus = await health.json();
+    assert.equal(healthStatus.engine, 'pocketbase-go');
+    assert.equal(healthStatus.storageDegraded, false);
     browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
     async function open(mobile) {
-      const p = await browser.newPage(
+      const page = await browser.newPage(
         mobile
           ? { viewport: { width: 360, height: 800 }, isMobile: true, hasTouch: true }
           : { viewport: { width: 1360, height: 880 } },
       );
-      p.setDefaultTimeout(15000);
-      p.on('pageerror', (e) => errors.push(e.message));
-      p.on('request', (r) => {
-        if (/^https?:/.test(r.url()) && !r.url().startsWith(server.baseUrl + '/')) errors.push(r.url());
+      page.setDefaultTimeout(15000);
+      page.on('pageerror', (error) => errors.push(error.message));
+      page.on('request', (request) => {
+        if (/^https?:/.test(request.url()) && !request.url().startsWith(server.baseUrl + '/'))
+          errors.push(request.url());
       });
-      await p.goto(server.baseUrl);
-      return p;
+      await page.goto(server.baseUrl);
+      return page;
     }
     const host = await open(false);
     await host.getByPlaceholder('请输入姓名').fill('Host');
@@ -52,19 +58,20 @@ async function smoke() {
       '开始播放',
       '验收工坊',
       '开放登记',
-    ])
+    ]) {
       await click(host, label);
+    }
     const students = [];
-    for (let i = 0; i < 3; i++) {
-      const p = await open(true);
-      await p.getByPlaceholder('请输入您的昵称').fill('Student' + i);
-      for (const label of ['加入房间', '我已牢记，继续进入', '验收工坊']) await click(p, label);
-      await p.getByLabel('展位名称和位置').fill('窗边 ' + (i + 1) + ' 桌');
-      await p.getByLabel('交给别人做的一件事').fill('把这张午餐小票转成报销单');
-      await p.getByLabel('怎样才算完成').fill('日期与金额都可核对，导出一份 PDF');
-      await click(p, '登记互测');
-      await p.getByText('已登记 · 等待分配', { exact: false }).waitFor();
-      students.push(p);
+    for (let index = 0; index < 3; index += 1) {
+      const page = await open(true);
+      await page.getByPlaceholder('请输入您的昵称').fill('Student' + index);
+      for (const label of ['加入房间', '我已牢记，继续进入', '验收工坊']) await click(page, label);
+      await page.getByLabel('展位名称和位置').fill('窗边 ' + (index + 1) + ' 桌');
+      await page.getByLabel('交给别人做的一件事').fill('把这张午餐小票转成报销单');
+      await page.getByLabel('怎样才算完成').fill('日期与金额都可核对，导出一份 PDF');
+      await click(page, '登记互测');
+      await page.getByText('已登记 · 等待分配', { exact: false }).waitFor();
+      students.push(page);
     }
     await click(host, '冻结任务并分配');
     const [first] = students;
@@ -74,12 +81,12 @@ async function smoke() {
     assert.notEqual(ownerId, 0);
     const owner = students[ownerId];
     await Promise.all(
-      students.map(async (p, i) => {
-        await click(p, i === 0 ? '卡住了' : '独立完成');
-        await p.getByLabel('体验记录').fill(i === 0 ? '按了导出却没有 PDF' : '金额一致，已导出');
-        await click(p, '提交初测');
-        await p.getByText('初测已交', { exact: false }).waitFor();
-        assert.doesNotMatch(await p.locator('dialog.lab').innerText(), /我的反馈/);
+      students.map(async (page, index) => {
+        await click(page, index === 0 ? '卡住了' : '独立完成');
+        await page.getByLabel('体验记录').fill(index === 0 ? '按了导出却没有 PDF' : '金额一致，已导出');
+        await click(page, '提交初测');
+        await page.getByText('初测已交', { exact: false }).waitFor();
+        assert.doesNotMatch(await page.locator('dialog.lab').innerText(), /我的反馈/);
       }),
     );
     await host.getByText('3 / 3', { exact: true }).waitFor();
@@ -108,6 +115,26 @@ async function smoke() {
     assert.equal(csv.trim().split('\r\n').length, 4);
     assert.doesNotMatch(csv, /按了导出却没有 PDF|已增加保存对话框|Student0|窗边/);
     assert.match(csv, /1,\d,0,1,1,0,1,1,1,1,0/);
+
+    assert.equal(await owner.getByRole('button', { name: '下载离线交接报告', exact: true }).count(), 0);
+    const [debrief] = await Promise.all([host.waitForEvent('download'), click(host, '下载离线交接报告')]);
+    const debriefPath = path.join(recovery, 'debrief.html');
+    await debrief.saveAs(debriefPath);
+    const debriefHtml = await fs.readFile(debriefPath, 'utf8');
+    assert.doesNotMatch(debriefHtml, /按了导出却没有 PDF|PDF 下载完成|Student0|窗边|TKT-/);
+    const offline = await browser.newContext({ offline: true });
+    const reportPage = await offline.newPage();
+    const offlineRequests = [];
+    reportPage.on('request', (request) => {
+      if (/^https?:/.test(request.url())) offlineRequests.push(request.url());
+    });
+    await reportPage.goto(pathToFileURL(debriefPath).href);
+    await reportPage.getByRole('heading', { name: '下一场先做什么' }).waitFor();
+    assert.match(await reportPage.getByRole('row', { name: '已收到初测 3' }).innerText(), /3/);
+    assert.match(await reportPage.getByRole('row', { name: '原体验者复验已报告通过 1' }).innerText(), /1/);
+    assert.deepEqual(offlineRequests, []);
+    await offline.close();
+
     await click(host, '返回现场');
     await click(host, '进度检查');
     await click(host, '发起进度检查');
@@ -121,7 +148,7 @@ async function smoke() {
     assert.doesNotMatch(notes, /金额一致|Student|TKT-/);
     assert.deepEqual(errors, []);
     console.log(
-      'PASS: one host, three isolated mobile browsers, 3/3 first tests, 1 blocker, owner fix & original tester after real crash/restart, personal export remains available during a later check-in, distinct CSV and text exports, 0 external HTTP, 0 page errors.',
+      'PASS: native Go process crash/restart, original-tester retest, private draft recovery, distinct CSV, offline aggregate HTML and personal exports, 0 external HTTP, 0 page errors.',
     );
   } finally {
     await browser?.close();
@@ -129,7 +156,8 @@ async function smoke() {
     await fs.rm(recovery, { recursive: true, force: true });
   }
 }
-smoke().catch((e) => {
-  console.error(e);
+
+smoke().catch((error) => {
+  console.error(error);
   process.exitCode = 1;
 });
