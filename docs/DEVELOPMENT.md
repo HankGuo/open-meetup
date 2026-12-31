@@ -67,6 +67,8 @@ npm run test:docs
 npm run licenses
 ```
 
+`npm run licenses` unions Go notices across Linux, macOS and Windows and omits optional npm packages that install only on specific operating systems or CPUs, such as `fsevents`. That keeps `THIRD_PARTY_NOTICES.md` identical on macOS developer machines and Linux CI.
+
 `npm test` performs the workspace and Go builds, then runs:
 
 1. Node compatibility integration tests.
@@ -158,4 +160,4 @@ The recording script uses Playwright video, a desktop host context, a mobile par
 - Documentation matches the current RPC, persistence and export behavior.
 - Screenshots and video are regenerated when visible workflows change.
 - `CHANGELOG.md` records user-facing changes and migration notes.
-- `THIRD_PARTY_NOTICES.md` is regenerated from locked dependencies and checked in CI.
+- `THIRD_PARTY_NOTICES.md` is regenerated from locked dependencies with a platform-independent notice set and checked in CI.
